@@ -1,5 +1,15 @@
 import os
 import sys
+from pathlib import Path
+
+# CRITICAL: Prepend /app and project root to sys.path so 'core' and all modules can be imported
+# regardless of whether the script is invoked from /app or elsewhere.
+BASE_DIR = Path(__file__).resolve().parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+if '/app' not in sys.path:
+    sys.path.insert(0, '/app')
+
 import argparse
 import asyncio
 import random
@@ -49,59 +59,65 @@ def cleanup_daily_storage(base_storage_dir: str, current_run_date: str, retentio
 
         for day_name in os.listdir(domain_path):
             day_path = os.path.join(domain_path, day_name)
-            if not os.path.isdir(day_path) or len(day_name) != 10:
+            if not os.path.isdir(day_path):
                 continue
-
             try:
-                day_date = date.fromisoformat(day_name)
+                folder_date = date.fromisoformat(day_name)
             except ValueError:
                 continue
 
-            if day_date >= cutoff_date:
-                continue
+            if folder_date < cutoff_date:
+                try:
+                    shutil.rmtree(day_path)
+                    deleted_count += 1
+                except Exception as exc:
+                    print(f"Failed to remove expired Crawlee storage {day_path}: {exc}")
 
-            try:
-                shutil.rmtree(day_path)
-                deleted_count += 1
-            except OSError as exc:
-                print(f"Could not delete old Crawlee storage {day_path}: {exc}")
-
-    if deleted_count:
+    if deleted_count > 0:
         print(
-            f"Deleted {deleted_count} old Crawlee storage day folder(s) under {base_storage_dir}. "
-            f"Retention={retention_days} days."
+            f"Cleaned up {deleted_count} expired Crawlee storage date dir(s) "
+            f"under {base_storage_dir} older than {cutoff_date.isoformat()}."
         )
 
 
-def setup_django():
-    # Thêm thư mục gốc vào sys.path để Django có thể tìm thấy core.settings
-    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    if root_dir not in sys.path:
-        sys.path.append(root_dir)
-        
+def main():
+    parser = argparse.ArgumentParser(description="Multi-domain crawler cluster runner")
+    parser.add_argument('--mode', choices=['harvest', 'extract'], required=True, help="Chế độ chạy: harvest (tìm link) hoặc extract (bóc tách chi tiết)")
+    parser.add_argument('--domain', help="Chạy đơn lẻ một domain (ví dụ: topcv, itviec, vnworks, topdev, linkedin)")
+    parser.add_argument('--daemon', action='store_true', default=True, help="Chạy chế độ daemon liên tục theo chu kỳ thay vì chạy một lần")
+    parser.add_argument('--once', dest='daemon', action='store_false', help="Chạy đúng một chu kỳ rồi thoát")
+    parser.add_argument('--force', action='store_true', default=False, help="Bỏ qua giới hạn daily_runs khi kích hoạt thủ công")
+    parser.add_argument('--storage-dir', help="Thư mục gốc lưu Crawlee storage theo ngày")
+    args = parser.parse_args()
+
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings')
-    
     import django
     django.setup()
 
-def main():
-    parser = argparse.ArgumentParser(description="Job Platform Scraper Worker")
-    parser.add_argument('--mode', choices=['harvest', 'extract'], required=True, help="Chế độ chạy: harvest (thu thập link) hoặc extract (bóc tách chi tiết)")
-    parser.add_argument('--domain', type=str, help="Domain cụ thể để chạy (ví dụ: topcv, vnworks)")
-    parser.add_argument('--storage-dir', type=str, help="Thư mục storage riêng cho Crawlee (ví dụ: storage/harvest)")
-    
-    args = parser.parse_args()
+    # AUTO-RECOVERY WATCHDOG AT WORKER STARTUP
+    try:
+        from app_dashboard.models import JobLink, DomainRunLog
+        from django.utils import timezone
+        
+        # 1. Recover stale PROCESSING links older than 15 minutes back to PENDING
+        stale_cutoff = timezone.now() - timedelta(minutes=15)
+        stale_cnt = JobLink.objects.filter(status='PROCESSING', updated_at__lte=stale_cutoff).update(status='PENDING')
+        if stale_cnt:
+            print(f"[{args.mode.upper()}] Auto-recovered {stale_cnt} stale PROCESSING links back to PENDING.")
 
-    if args.storage_dir:
-        os.environ['CRAWLEE_STORAGE_DIR'] = args.storage_dir
-    
-    # Thiết lập Django ORM trước tiên
-    setup_django()
-    
-    # Import các models sau khi django.setup()
-    from app_dashboard.models import JobLink
-    
-    print(f"Starting worker in mode: {args.mode}")
+        # 2. Mark zombie runs older than 2 hours as FAILED
+        zombie_cutoff = timezone.now() - timedelta(hours=2)
+        zombie_cnt = DomainRunLog.objects.filter(status='STARTED', started_at__lte=zombie_cutoff).update(
+            status='FAILED',
+            error_message='Zombie run auto-closed after crash/restart (>2h)',
+            finished_at=timezone.now()
+        )
+        if zombie_cnt:
+            print(f"[{args.mode.upper()}] Auto-marked {zombie_cnt} zombie runs as FAILED.")
+    except Exception as w_err:
+        print(f"Watchdog notice: {w_err}")
+
+    print(f"Starting worker in mode: {args.mode} (daemon={args.daemon})")
     
     import importlib
     
@@ -124,65 +140,78 @@ def main():
             from scrapers.utils.run_log import begin_domain_run, finish_domain_run, get_domain_run_usage
 
             harvest_storage_base_dir = args.storage_dir or os.getenv('CRAWLEE_STORAGE_DIR') or os.path.join('.', 'storage', 'harvest')
-            
-            print("Manager Harvester đã khởi động. Quét hệ thống theo chu kỳ ngẫu nhiên.")
-            
+
             while True:
-                domains = await sync_to_async(list)(
-                    TargetDomain.objects.filter(is_active=True, is_harvest_enabled=True)
-                )
+                domains = await sync_to_async(list)(TargetDomain.objects.filter(is_active=True, is_harvest_enabled=True))
+                raw_keywords = await sync_to_async(list)(Keyword.objects.filter(is_active=True).order_by('id'))
+                vip_names = {
+                    'UX/UI Designer', 'Product Designer', 'UX Designer', 'UI Designer',
+                    'UI/UX', 'Product Design', 'Interaction Designer', 'Figma', 'Design Lead'
+                }
+                keywords = sorted(raw_keywords, key=lambda k: 0 if k.name in vip_names else 1)
+
                 if args.domain:
                     domains = [d for d in domains if d.name == args.domain]
-                    
-                keywords = await sync_to_async(list)(Keyword.objects.filter(is_active=True))
-                
-                if not domains:
-                    print("Không có domain nào đang active để chạy Harvester.")
-                elif not keywords:
-                    print("Không có keyword nào đang active để chạy Harvester.")
-                else:
-                    for domain in domains:
-                        print(f"Bắt đầu thu thập cho domain: {domain.name}")
-                        module_path = f"scrapers.harvesters.{domain.name}"
-                        harvester_class = get_class_dynamically(module_path, BaseHarvester)
-                        
-                        if harvester_class:
-                            run_info = await sync_to_async(begin_domain_run)(domain, 'HARVEST')
-                            if not run_info:
-                                usage = await sync_to_async(get_domain_run_usage)(domain, 'HARVEST')
-                                print(
-                                    f"Skip Harvester domain={domain.name}: "
-                                    f"daily_runs={usage.used_runs}/{usage.configured_runs} "
-                                    f"run_date={usage.run_date}."
-                                )
-                                continue
 
+                for domain in domains:
+                    print(f"Scanning domain: {domain.name} (harvest_runs_per_day={domain.harvest_runs_per_day})")
+                    module_path = f"scrapers.harvesters.{domain.name}"
+                    harvester_class = get_class_dynamically(module_path, BaseHarvester)
+                    
+                    if harvester_class:
+                        run_info = await sync_to_async(begin_domain_run)(domain, 'HARVEST', force=args.force)
+                        if not run_info:
+                            usage = await sync_to_async(get_domain_run_usage)(domain, 'HARVEST')
                             print(
-                                f"Starting Harvester domain={domain.name}: "
-                                f"daily_runs={run_info.run_number}/{run_info.configured_runs} "
-                                f"run_date={run_info.run_date} started_at={run_info.started_at}."
+                                f"Skip Harvester domain={domain.name}: "
+                                f"daily_runs={usage.used_runs}/{usage.configured_runs} "
+                                f"run_date={usage.run_date}."
                             )
-                            try:
-                                cleanup_daily_storage(harvest_storage_base_dir, run_info.run_date)
-                                harvest_storage_dir = build_harvest_storage_dir(harvest_storage_base_dir, run_info)
-                                os.environ['CRAWLEE_STORAGE_DIR'] = harvest_storage_dir
-                                print(f"Using Harvester Crawlee storage: {harvest_storage_dir}")
-                                harvester = harvester_class(domain_config=domain)
-                                for kw in keywords:
-                                    await harvester.harvest(kw.name)
-                            except Exception as exc:
-                                await sync_to_async(finish_domain_run)(
-                                    run_info.log_id,
-                                    'FAILED',
-                                    error_message=str(exc),
-                                )
-                                print(f"Harvester domain={domain.name} failed: {exc}")
-                            else:
-                                await sync_to_async(finish_domain_run)(run_info.log_id, 'SUCCESS')
-                        else:
-                            print(f"Chưa hỗ trợ Harvester (chưa có code class) cho domain: {domain.name}")
+                            continue
+
+                        print(
+                            f"Starting Harvester domain={domain.name}: "
+                            f"daily_runs={run_info.run_number}/{run_info.configured_runs} "
+                            f"run_date={run_info.run_date} started_at={run_info.started_at}."
+                        )
+                        try:
+                            cleanup_daily_storage(harvest_storage_base_dir, run_info.run_date)
+                            harvest_storage_dir = build_harvest_storage_dir(harvest_storage_base_dir, run_info)
+                            os.environ['CRAWLEE_STORAGE_DIR'] = harvest_storage_dir
+                            print(f"Using Harvester Crawlee storage: {harvest_storage_dir}")
                             
+                            from app_dashboard.models import JobLink
+                            initial_links_count = await sync_to_async(JobLink.objects.filter(domain=domain.name).count)()
+                            
+                            harvester = harvester_class(domain_config=domain)
+                            for kw in keywords:
+                                await harvester.harvest(kw.name)
+                                
+                            final_links_count = await sync_to_async(JobLink.objects.filter(domain=domain.name).count)()
+                            new_links_count = max(0, final_links_count - initial_links_count)
+                        except Exception as exc:
+                            await sync_to_async(finish_domain_run)(
+                                run_info.log_id,
+                                'FAILED',
+                                error_message=str(exc),
+                            )
+                            print(f"Harvester domain={domain.name} failed: {exc}")
+                            if not args.force:
+                                # Do not waste daily quota on failed runs
+                                await sync_to_async(DomainRunLog.objects.filter(id=run_info.log_id).delete)()
+                        else:
+                            await sync_to_async(finish_domain_run)(run_info.log_id, 'SUCCESS', items_count=new_links_count)
+                            print(f"Harvester domain={domain.name} finished: found {new_links_count} new links.")
+                            if new_links_count == 0 and not args.force:
+                                # Do not waste daily quota if 0 new links discovered
+                                await sync_to_async(DomainRunLog.objects.filter(id=run_info.log_id).delete)()
+                    else:
+                        print(f"Chưa hỗ trợ Harvester cho domain: {domain.name}")
+                        
                 print("Hoàn thành vòng quét Harvester.")
+                if not args.daemon:
+                    break
+
                 sleep_min = env_int('HARVEST_LOOP_SLEEP_MIN_SECONDS', 45 * 60)
                 sleep_max = env_int('HARVEST_LOOP_SLEEP_MAX_SECONDS', 90 * 60)
                 if sleep_min > sleep_max:
@@ -195,15 +224,16 @@ def main():
         
     elif args.mode == 'extract':
         async def run_extractor():
-            from app_dashboard.models import TargetDomain
+            from app_dashboard.models import TargetDomain, JobLink, DomainRunLog
             from asgiref.sync import sync_to_async
+            from django.utils import timezone
             from scrapers.extractors.base import BaseExtractor
             from scrapers.utils.run_log import begin_domain_run, finish_domain_run, get_domain_run_usage
 
             extract_storage_base_dir = args.storage_dir or os.getenv('CRAWLEE_STORAGE_DIR') or os.path.join('.', 'storage', 'extract')
             
             running_tasks = {} # domain_name -> asyncio.Task
-            max_parallel_domains = max(1, env_int('EXTRACT_MAX_PARALLEL_DOMAINS', 2))
+            max_parallel_domains = max(1, env_int('EXTRACT_MAX_PARALLEL_DOMAINS', 3))
             print(f"Extractor max parallel domains: {max_parallel_domains}")
 
             async def run_extractor_task(extractor, batch_size, run_info):
@@ -224,13 +254,18 @@ def main():
                     )
                     print(f"Extractor domain={run_info.domain} failed: {exc}")
                 else:
-                    await sync_to_async(finish_domain_run)(
-                        run_info.log_id,
-                        'SUCCESS',
-                        items_count=items_count or 0,
-                    )
+                    if (not items_count or items_count == 0) and not args.force:
+                        # NẾU 0 ITEMS ĐƯỢC BÓC TÁCH: XÓA RUN LOG RỖNG ĐỂ KHÔNG TIÊU HAO HẠN NGẠCH NGÀY
+                        await sync_to_async(DomainRunLog.objects.filter(id=run_info.log_id).delete)()
+                        print(f"Cleaned up empty extract run for {run_info.domain} (items_count=0) to preserve daily quota.")
+                    else:
+                        await sync_to_async(finish_domain_run)(
+                            run_info.log_id,
+                            'SUCCESS',
+                            items_count=items_count or 0,
+                        )
 
-            print("Manager Extractor đã khởi động. Quét domain mỗi 30 phút.")
+            print("Manager Extractor đã khởi động. Quét liên tục và pacing thông minh.")
             
             while True:
                 # 1. Lấy danh sách domain active hiện tại
@@ -243,7 +278,7 @@ def main():
                 
                 active_domain_names = {d.name for d in active_domains}
                 
-                # 2. Dừng các task không còn active (is_active = False)
+                # 2. Dừng các task không còn active
                 domains_to_stop = [name for name in running_tasks.keys() if name not in active_domain_names]
                 for name in domains_to_stop:
                     print(f"Domain {name} đã bị vô hiệu hóa. Đang hủy task Extractor...")
@@ -259,19 +294,39 @@ def main():
                 # 3. Khởi động task cho domain mới
                 for domain in active_domains:
                     if len(running_tasks) >= max_parallel_domains:
-                        print(
-                            f"Max parallel extractor domains reached ({max_parallel_domains}). "
-                            "Remaining domains will wait for the next cycle."
-                        )
                         break
 
                     if domain.name not in running_tasks:
-                        print(f"Phát hiện domain mới/active: {domain.name}. Đang khởi tạo Extractor...")
+                        # KIỂM TRA ĐIỀU KIỆN TRƯỚC: Domain có link PENDING hoặc FAILED đủ điều kiện retry không?
+                        if not args.force:
+                            has_pending = await sync_to_async(
+                                JobLink.objects.filter(domain=domain.name, status='PENDING').exists
+                            )()
+                            if not has_pending:
+                                now = timezone.now()
+                                cooldown_unit = int(os.getenv('FAILED_RETRY_COOLDOWN_UNIT_SECONDS', str(30 * 60)))
+                                has_retryable = False
+                                for tried_count in range(3):
+                                    cooldown_seconds = tried_count * cooldown_unit
+                                    has_retryable = await sync_to_async(
+                                        JobLink.objects.filter(
+                                            domain=domain.name,
+                                            status='FAILED',
+                                            tried_count=tried_count,
+                                            updated_at__lte=now - timedelta(seconds=cooldown_seconds),
+                                        ).exists
+                                    )()
+                                    if has_retryable:
+                                        break
+                                if not has_retryable:
+                                    # Không có link nào cần extract -> BỎ QUA, KHÔNG CHIẾM QUOTA!
+                                    continue
+
                         module_path = f"scrapers.extractors.{domain.name}"
                         extractor_class = get_class_dynamically(module_path, BaseExtractor)
                         
                         if extractor_class:
-                            run_info = await sync_to_async(begin_domain_run)(domain, 'EXTRACT')
+                            run_info = await sync_to_async(begin_domain_run)(domain, 'EXTRACT', force=args.force)
                             if not run_info:
                                 usage = await sync_to_async(get_domain_run_usage)(domain, 'EXTRACT')
                                 print(
@@ -294,9 +349,12 @@ def main():
                         else:
                             print(f"Chưa hỗ trợ Extractor cho domain: {domain.name}")
 
-                # 4. Nghỉ 10 giây trước lần quét tiếp theo
-                print(f"Đang quản lý {len(running_tasks)} domains. Kiểm tra lại sau 10 giây...")
-                await asyncio.sleep(15)
+                if not args.daemon and len(running_tasks) == 0:
+                    break
+
+                # 4. Pacing: Nếu không có task nào đang chạy, nghỉ 10s. Nếu đang có task, nghỉ 5s.
+                sleep_sec = 10 if len(running_tasks) == 0 else 5
+                await asyncio.sleep(sleep_sec)
                 
         asyncio.run(run_extractor())
 if __name__ == "__main__":

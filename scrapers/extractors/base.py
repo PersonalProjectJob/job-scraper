@@ -1,75 +1,93 @@
 import abc
 import asyncio
+from datetime import timedelta
 import logging
 import os
-import random
-from datetime import timedelta
 from pathlib import Path
+import random
 from typing import Any, Dict, List
 
 from asgiref.sync import sync_to_async
-from crawlee import ConcurrencySettings, Request
-from crawlee.configuration import Configuration
-from crawlee.crawlers import PlaywrightCrawler, PlaywrightCrawlingContext
-from crawlee.events import LocalEventManager
-from crawlee.fingerprint_suite import DefaultFingerprintGenerator, HeaderGeneratorOptions
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
-from app_dashboard.models import JobDetail, JobLink, TargetDomain
+from crawlee import Request, ConcurrencySettings
+from crawlee.crawlers import PlaywrightCrawler, PlaywrightCrawlingContext
+from crawlee.fingerprint_suite import DefaultFingerprintGenerator, HeaderGeneratorOptions
+from crawlee.proxy_configuration import ProxyConfiguration
+
 from scrapers.utils.browser_pool import build_browser_pool, get_browser_backend
-from scrapers.utils.proxy import load_proxy_configuration, mask_proxy_url
+from scrapers.utils.proxy import load_proxy_configuration, mask_proxy_url, _fetch_proxy_urls_safely
+from app_dashboard.models import JobLink, JobDetail
 
 logger = logging.getLogger(__name__)
-logging.getLogger('crawlee.storage_clients').setLevel(logging.ERROR)
-logging.getLogger('django.db.backends').setLevel(logging.WARNING)
 
 
 class BaseExtractor(abc.ABC):
-    """
-    Base extractor for Phase 2.
-
-    It uses Crawlee for crawling and Django ORM row locks for safe multi-worker
-    state management.
-    """
-
-    def __init__(self, domain: str, max_requests_per_crawl: int = 50, domain_config: TargetDomain | None = None):
+    def __init__(
+        self,
+        domain: str,
+        max_requests_per_crawl: int = 50,
+        proxy_config: ProxyConfiguration | None = None,
+        max_session_rotations: int = 5,
+        retry_on_blocked: bool = False,
+        domain_config=None,
+    ):
         self.domain = domain
-        self.domain_config = domain_config or self._load_domain_config_safely()
         self.max_requests_per_crawl = max_requests_per_crawl
-        self.job_read_time_seconds = self._get_domain_int('job_read_time_seconds', 3)
-        self.request_delay_min_seconds = self._get_domain_int('request_delay_min_seconds', 1)
-        self.request_delay_max_seconds = max(
-            self.request_delay_min_seconds,
-            self._get_domain_int('request_delay_max_seconds', 3),
-        )
-        self.failed_retry_cooldown_unit_seconds = int(os.getenv('FAILED_RETRY_COOLDOWN_UNIT_SECONDS', str(30 * 60)))
-        self.max_session_rotations = int(os.getenv('CRAWLEE_MAX_SESSION_ROTATIONS', '0'))
-        self.retry_on_blocked = os.getenv('CRAWLEE_RETRY_ON_BLOCKED', 'false').lower() == 'true'
-        self.proxy_configuration = load_proxy_configuration(domain=self.domain, component='Extractor')
+        self.proxy_configuration = proxy_config or load_proxy_configuration(self.domain, component='Extractor')
+        self.max_session_rotations = max_session_rotations
+        self.retry_on_blocked = retry_on_blocked
+        self.domain_config = domain_config
         self.crawlee_storage_dir = self._get_domain_storage_dir()
-        self.crawlee_configuration = Configuration(storage_dir=self.crawlee_storage_dir)
-        self.crawlee_event_manager = LocalEventManager().from_config(config=self.crawlee_configuration)
-        self.crawler = self._setup_crawler()
+        self.crawlee_configuration = None
+        self._init_crawlee_configuration()
 
-    def _load_domain_config_safely(self):
+        self.request_delay_min_seconds = self._resolve_config_float('request_delay_min_seconds', 0.5)
+        self.request_delay_max_seconds = self._resolve_config_float('request_delay_max_seconds', 1.5)
+        self.job_read_time_seconds = self._resolve_config_int('job_read_time_seconds', 0)
+        self.page_scroll_step_count = self._resolve_config_int('page_scroll_step_count', 3)
+        self.page_scroll_step_delay_seconds = self._resolve_config_float('page_scroll_step_delay_seconds', 0.5)
+
+    def _init_crawlee_configuration(self) -> None:
         try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return TargetDomain.objects.filter(name=self.domain).first()
-        logger.warning('Domain config was not provided for %s inside an async loop. Using defaults.', self.domain)
-        return None
+            from crawlee.configuration import Configuration
+            os.environ['CRAWLEE_STORAGE_DIR'] = self.crawlee_storage_dir
+            self.crawlee_configuration = Configuration(storage_dir=self.crawlee_storage_dir)
+        except Exception as e:
+            logger.warning('Failed to initialize Crawlee Configuration: %s', e)
 
-    def _get_domain_int(self, field_name: str, default: int) -> int:
-        if not self.domain_config:
-            return default
-        value = getattr(self.domain_config, field_name, default)
-        return default if value is None else int(value)
+    def _resolve_config_float(self, field_name: str, default: float) -> float:
+        if self.domain_config and hasattr(self.domain_config, field_name):
+            val = getattr(self.domain_config, field_name)
+            if val is not None:
+                try:
+                    return float(val)
+                except ValueError:
+                    pass
+        return default
+
+    def _resolve_config_int(self, field_name: str, default: int) -> int:
+        if self.domain_config and hasattr(self.domain_config, field_name):
+            val = getattr(self.domain_config, field_name)
+            if val is not None:
+                try:
+                    return int(val)
+                except ValueError:
+                    pass
+        return default
 
     def _get_domain_storage_dir(self) -> str:
         base_storage_dir = os.getenv('CRAWLEE_STORAGE_DIR') or './storage/extract'
         return str(Path(base_storage_dir) / self.domain / timezone.localdate().isoformat())
+
+    async def get_domain_proxy_url(self) -> str | None:
+        try:
+            urls = await sync_to_async(_fetch_proxy_urls_safely)(self.domain)
+            return urls[0] if urls else None
+        except Exception:
+            return None
 
     def _setup_crawler(self) -> PlaywrightCrawler:
         concurrency_settings = ConcurrencySettings(
@@ -87,15 +105,11 @@ class BaseExtractor(abc.ABC):
             'retry_on_blocked': self.retry_on_blocked,
             'proxy_configuration': self.proxy_configuration,
             'configuration': self.crawlee_configuration,
-            'event_manager': self.crawlee_event_manager,
         }
-        logger.info('Using extractor Crawlee storage domain=%s dir=%s', self.domain, self.crawlee_storage_dir)
 
         if browser_pool:
-            logger.info('Using browser backend: %s', get_browser_backend())
             crawler_options['browser_pool'] = browser_pool
         else:
-            logger.info('Using browser backend: playwright')
             fingerprint_generator = DefaultFingerprintGenerator(
                 header_options=HeaderGeneratorOptions(
                     browsers=['chrome', 'edge'],
@@ -116,14 +130,6 @@ class BaseExtractor(abc.ABC):
         @crawler.router.default_handler
         async def request_handler(context: PlaywrightCrawlingContext) -> None:
             try:
-                proxy_url = mask_proxy_url(getattr(getattr(context, 'proxy_info', None), 'url', None))
-                logger.info(
-                    'Extractor request proxy domain=%s request_url=%s proxy=%s',
-                    self.domain,
-                    context.request.url,
-                    proxy_url,
-                )
-
                 try:
                     if await self.try_process_raw_html(context):
                         return
@@ -135,17 +141,13 @@ class BaseExtractor(abc.ABC):
                 try:
                     await context.page.wait_for_load_state('domcontentloaded', timeout=15000)
                 except Exception:
-                    logger.warning(f"Timeout waiting for page load at {context.request.url}; continuing.")
+                    pass
 
                 await asyncio.sleep(random.uniform(self.request_delay_min_seconds, self.request_delay_max_seconds))
                 await self._simulate_human_behavior(context.page)
-                if self.job_read_time_seconds > 0:
-                    min_read_seconds = 3
-                    max_read_seconds = max(min_read_seconds, self.job_read_time_seconds)
-                    await asyncio.sleep(random.uniform(min_read_seconds, max_read_seconds))
                 await self.process_page(context)
             except Exception as e:
-                logger.error(f"Unhandled exception while extracting {context.request.url}: {e}")
+                logger.error(f"Error in request_handler for {context.request.url}: {e}")
                 link_id = context.request.user_data.get('link_id')
                 if link_id:
                     await self.save_job_detail(link_id, {}, is_success=False)
@@ -160,54 +162,34 @@ class BaseExtractor(abc.ABC):
         return crawler
 
     async def _simulate_human_behavior(self, page) -> None:
-        """Simulate a short human-like scroll."""
-        scroll_height = await page.evaluate("document.body.scrollHeight")
-        logger.info(f"Starting scroll simulation. Page height: {scroll_height}px")
-
-        if scroll_height < 500:
-            logger.warning("Page is too short or content has not loaded; skipping scroll.")
-            return
-
-        await page.evaluate("""
-            async () => {
-                const scrollHeight = document.body.scrollHeight;
-                const target = scrollHeight / 2;
-                let currentPos = 0;
-
-                while (currentPos < target) {
-                    const step = Math.floor(Math.random() * 40) + 10;
-                    currentPos += step;
-                    window.scrollTo(0, currentPos);
-                    await new Promise(resolve => setTimeout(resolve, Math.random() * 50 + 20));
-                }
-            }
-        """)
-        await asyncio.sleep(random.uniform(1, 2))
+        try:
+            scroll_steps = max(1, self.page_scroll_step_count)
+            scroll_delay = max(0.1, self.page_scroll_step_delay_seconds)
+            for _ in range(scroll_steps):
+                scroll_delta = random.randint(200, 500)
+                await page.evaluate(f'window.scrollBy(0, {scroll_delta})')
+                await asyncio.sleep(scroll_delay)
+        except Exception:
+            pass
 
     @abc.abstractmethod
     async def process_page(self, context: PlaywrightCrawlingContext) -> None:
-        """Extractor-specific detail page parsing."""
         pass
 
     async def try_process_raw_html(self, context: PlaywrightCrawlingContext) -> bool:
-        """Optionally process a page from its raw HTML before rendered fallback."""
         return False
 
     def build_request_url(self, link: JobLink) -> str:
-        """Return the URL to request for a DB link."""
         return link.url
 
     @sync_to_async
     def fetch_pending_links(self, batch_size: int = 10) -> List[JobLink]:
-        """
-        Lock eligible links with select_for_update(skip_locked=True) and move
-        them to PROCESSING.
-        """
+        now = timezone.now()
+        cooldown_unit = int(os.getenv('FAILED_RETRY_COOLDOWN_UNIT_SECONDS', str(30 * 60)))
         with transaction.atomic():
-            now = timezone.now()
             failed_retry_filter = Q()
             for tried_count in range(3):
-                cooldown_seconds = tried_count * self.failed_retry_cooldown_unit_seconds
+                cooldown_seconds = tried_count * cooldown_unit
                 failed_retry_filter |= Q(
                     status='FAILED',
                     tried_count=tried_count,
@@ -234,24 +216,23 @@ class BaseExtractor(abc.ABC):
 
     @sync_to_async
     def save_job_detail(self, link_id: int, data: Dict[str, Any], is_success: bool = True) -> None:
-        """Persist extracted details and update the JobLink status."""
         try:
             link = JobLink.objects.get(id=link_id)
             if is_success:
                 JobDetail.objects.update_or_create(
                     job_url=link.url,
                     defaults={
-                        'title': data.get('title', ''),
-                        'company_name': data.get('company_name', ''),
-                        'company_url': data.get('company_url', ''),
-                        'contract_type': data.get('contract_type', ''),
-                        'deadline': data.get('deadline', ''),
+                        'title': (data.get('title') or '')[:500],
+                        'company_name': (data.get('company_name') or '')[:250],
+                        'company_url': (data.get('company_url') or '')[:1000],
+                        'contract_type': (data.get('contract_type') or '')[:100],
+                        'deadline': (data.get('deadline') or '')[:100],
                         'description': data.get('description', ''),
-                        'experience_level': data.get('experience_level', ''),
-                        'location': data.get('location', ''),
-                        'posted_time': data.get('posted_time', ''),
-                        'salary': data.get('salary', ''),
-                        'sector': data.get('sector', ''),
+                        'experience_level': (data.get('experience_level') or '')[:100],
+                        'location': (data.get('location') or '')[:250],
+                        'posted_time': (data.get('posted_time') or '')[:100],
+                        'salary': (data.get('salary') or '')[:250],
+                        'sector': (data.get('sector') or '')[:250],
                     },
                 )
                 link.status = 'SUCCESS'
@@ -260,17 +241,16 @@ class BaseExtractor(abc.ABC):
 
             link.save(update_fields=['status', 'updated_at'])
             status_text = 'SUCCESS' if is_success else 'FAILED'
-            logger.info(f"Updated link {link.url} status to {status_text}")
+            logger.info(f"Updated link #{link.id} ({link.url[:60]}) status to {status_text}")
         except Exception as e:
             logger.error(f"Error saving JobDetail for link_id={link_id}: {e}")
 
     async def extract(self, batch_size: int = 10) -> int:
-        """Fetch one batch of links, crawl them, and exit."""
         from app_dashboard.models import TargetDomain
 
         started_at = timezone.localtime(timezone.now()).isoformat()
         logger.info(
-            "Starting one-shot extractor domain=%s batch_size=%s started_at=%s",
+            "Starting extractor domain=%s batch_size=%s started_at=%s",
             self.domain,
             batch_size,
             started_at,
@@ -278,7 +258,7 @@ class BaseExtractor(abc.ABC):
 
         domain_obj = await sync_to_async(TargetDomain.objects.filter(name=self.domain).first)()
         if not domain_obj or not domain_obj.is_active or not domain_obj.is_extract_enabled:
-            logger.warning(f"Domain {self.domain} is inactive, extract-disabled, or deleted. Stopping extractor.")
+            logger.warning(f"Domain {self.domain} is inactive or disabled. Stopping.")
             return 0
 
         links = await self.fetch_pending_links(batch_size=batch_size)
@@ -287,6 +267,29 @@ class BaseExtractor(abc.ABC):
             return 0
 
         logger.info(f"Fetched {len(links)} links for extraction.")
+
+        # --- GIAI ĐOẠN 1: FAST PATH TRƯỚC ---
+        remaining_links = []
+        fast_success_count = 0
+
+        if hasattr(self, 'extract_fast_path'):
+            for link in links:
+                try:
+                    success = await self.extract_fast_path(link)
+                    if success:
+                        fast_success_count += 1
+                        continue
+                except Exception as e:
+                    logger.warning(f"[{self.domain}] Fast path error for {link.url}: {e}")
+                remaining_links.append(link)
+        else:
+            remaining_links = links
+
+        if not remaining_links:
+            logger.info(f"[{self.domain}] All {len(links)} links processed via Fast Path ({fast_success_count} succeeded).")
+            return fast_success_count
+
+        # --- GIAI ĐOẠN 2: PLAYWRIGHT BROWSER FALLBACK ---
         batch_timestamp_ms = int(timezone.now().timestamp() * 1000)
         requests = [
             Request.from_url(
@@ -294,7 +297,7 @@ class BaseExtractor(abc.ABC):
                 unique_key=f'{self.domain}:{link.id}:{batch_timestamp_ms}',
                 user_data={'link_id': link.id},
             )
-            for link in links
+            for link in remaining_links
         ]
 
         crawler = self._setup_crawler()
@@ -304,7 +307,7 @@ class BaseExtractor(abc.ABC):
         except Exception as e:
             logger.error(f"Error running crawler batch: {e}")
 
-        link_ids = [link.id for link in links]
+        link_ids = [link.id for link in remaining_links]
 
         @sync_to_async
         def cleanup_failed() -> None:
@@ -314,3 +317,4 @@ class BaseExtractor(abc.ABC):
 
         await cleanup_failed()
         return len(links)
+

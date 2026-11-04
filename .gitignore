@@ -9,3 +9,11 @@ __pycache__
 example.html
 rendered.html
 log.txt
+# Local secrets, generated assets and recovery artifacts
+.env.*
+!.env.example
+staticfiles/
+*.log
+*.tar
+*.tar.gz
+*.bundle

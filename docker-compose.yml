@@ -4,6 +4,8 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
+    env_file:
+      - ${SCRAPER_ENV_FILE:-.env}
     command: >
       sh -c "python manage.py collectstatic --noinput && python manage.py migrate && python -m gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers $${GUNICORN_WORKERS:-2} --timeout $${GUNICORN_TIMEOUT:-120}"
     environment:
@@ -36,7 +38,7 @@ services:
       SUPABASE_CONNECT_TIMEOUT: ${SUPABASE_CONNECT_TIMEOUT:-10}
       SUPABASE_SSLMODE: ${SUPABASE_SSLMODE:-require}
     ports:
-      - "${WEB_PUBLIC_PORT:-8001}:8000"
+      - "${WEB_BIND_ADDRESS:-0.0.0.0}:${WEB_PUBLIC_PORT:-8001}:8000"
     volumes:
       - web_storage:/app/storage
 
@@ -45,6 +47,8 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
+    env_file:
+      - ${SCRAPER_ENV_FILE:-.env}
     command: python scrapers/run_worker.py --mode=harvest --storage-dir /app/storage/harvest
     environment:
       DB_PROVIDER: ${DB_PROVIDER:?}
@@ -80,6 +84,8 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
+    env_file:
+      - ${SCRAPER_ENV_FILE:-.env}
     command: python scrapers/run_worker.py --mode=extract --storage-dir /app/storage/extract
     environment:
       DB_PROVIDER: ${DB_PROVIDER:?}

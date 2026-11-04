@@ -1,8 +1,8 @@
 import json
 import logging
 from typing import Any, Dict
-from urllib.parse import urljoin
-
+from bs4 import BeautifulSoup
+from curl_cffi import requests as curl_requests
 from crawlee.crawlers import PlaywrightCrawlingContext
 
 from scrapers.config.selector_loader import load_domain_selectors
@@ -14,262 +14,116 @@ logger = logging.getLogger(__name__)
 class ITViecExtractor(BaseExtractor):
     def __init__(self, max_requests_per_crawl: int = 50, domain_config=None):
         super().__init__(domain='itviec', max_requests_per_crawl=max_requests_per_crawl, domain_config=domain_config)
-        extractor_config = self._load_selector_config()
-        self.playwright_selectors = (
-            extractor_config.get('playwright', {}) if isinstance(extractor_config.get('playwright'), dict) else {}
-        )
-        if not self.playwright_selectors:
-            self.playwright_selectors = extractor_config
-        self.selectors = self.playwright_selectors
-        self._json_ld_cache: dict[str, list[Any]] = {}
+        self.selectors = self._load_selectors()
 
-    def _load_selector_config(self) -> dict:
+    def _load_selectors(self) -> dict:
         return load_domain_selectors('itviec').get('extractor', {})
 
-    def _clean_text(self, text: str) -> str:
-        return ' '.join(text.split())
-
-    def _selector_list(self, selector: Any) -> list[str]:
-        if not selector:
-            return []
-        if isinstance(selector, list):
-            return [item for item in selector if item]
-        return [selector]
-
-    def _field_selector(self, config: Any) -> Any:
-        if isinstance(config, dict):
-            if config.get('type') == 'first':
-                for candidate in config.get('candidates', []):
-                    selector = self._field_selector(candidate)
-                    if selector:
-                        return selector
-            return config.get('selector')
-        return config
-
-    def _first_selector(self, config: Any) -> str:
-        selectors = self._selector_list(self._field_selector(config))
-        return selectors[0] if selectors else ''
-
-    async def _extract_text(self, page, selector: Any) -> str:
-        for item in self._selector_list(selector):
-            try:
-                locator = page.locator(item)
-                if await locator.count() > 0:
-                    text = await locator.first.inner_text()
-                    return self._clean_text(text)
-            except Exception as exc:
-                logger.debug(f"Error extracting ITViec text with selector {item}: {exc}")
-        return ''
-
-    async def _extract_multi_text(self, page, selector: Any, separator: str = ', ') -> str:
-        texts = []
-        for item in self._selector_list(selector):
-            try:
-                locator = page.locator(item)
-                count = await locator.count()
-                for index in range(count):
-                    text = await locator.nth(index).inner_text()
-                    cleaned_text = self._clean_text(text)
-                    if cleaned_text:
-                        texts.append(cleaned_text)
-            except Exception as exc:
-                logger.debug(f"Error extracting ITViec multi text with selector {item}: {exc}")
-        return separator.join(dict.fromkeys(texts))
-
-    async def _extract_href(self, page, selector: Any) -> str:
-        for item in self._selector_list(selector):
-            try:
-                locator = page.locator(item)
-                if await locator.count() > 0:
-                    href = await locator.first.get_attribute('href')
-                    if href:
-                        return urljoin(page.url, href)
-            except Exception as exc:
-                logger.debug(f"Error extracting ITViec href with selector {item}: {exc}")
-        return ''
-
-    def _path_parts(self, path: Any) -> list[Any]:
-        if isinstance(path, list):
-            return path
-        if not isinstance(path, str):
-            return []
-        return [int(part) if part.isdigit() else part for part in path.split('.') if part != '']
-
-    def _resolve_path(self, data: Any, path: Any) -> Any:
-        value = data
-        for part in self._path_parts(path):
-            if isinstance(value, list):
-                if not isinstance(part, int) or part >= len(value):
-                    return None
-                value = value[part]
+    def _parse_job_posting_json_ld(self, html: str, base_url: str) -> Dict[str, Any] | None:
+        soup = BeautifulSoup(html, 'html.parser')
+        for script in soup.find_all('script', type='application/ld+json'):
+            txt = (script.string or '').strip()
+            if not txt or 'JobPosting' not in txt:
                 continue
-            if isinstance(value, dict):
-                value = value.get(part)
-                continue
-            return None
-        return value
-
-    def _stringify_value(self, value: Any, separator: str = ', ') -> str:
-        if value is None:
-            return ''
-        if isinstance(value, str):
-            return self._clean_text(value)
-        if isinstance(value, (int, float)):
-            return str(value)
-        if isinstance(value, list):
-            return separator.join(
-                item
-                for item in (self._stringify_value(child, separator) for child in value)
-                if item
-            )
-        if isinstance(value, dict):
-            return separator.join(
-                item
-                for item in (self._stringify_value(child, separator) for child in value.values())
-                if item
-            )
-        return self._clean_text(str(value))
-
-    def _matches_schema_type(self, item: Any, schema_type: str) -> bool:
-        if not schema_type or not isinstance(item, dict):
-            return True
-        item_type = item.get('@type')
-        if isinstance(item_type, list):
-            return schema_type in item_type
-        return item_type == schema_type
-
-    def _flatten_json_ld_items(self, raw_item: Any) -> list[Any]:
-        if isinstance(raw_item, list):
-            flattened = []
-            for item in raw_item:
-                flattened.extend(self._flatten_json_ld_items(item))
-            return flattened
-        if isinstance(raw_item, dict) and isinstance(raw_item.get('@graph'), list):
-            return self._flatten_json_ld_items(raw_item['@graph'])
-        return [raw_item]
-
-    async def _load_json_ld_items(self, page, selector: Any) -> list[Any]:
-        cache_key = f'{page.url}|{selector}'
-        if cache_key in self._json_ld_cache:
-            return self._json_ld_cache[cache_key]
-
-        items: list[Any] = []
-        for item in self._selector_list(selector):
             try:
-                locator = page.locator(item)
-                count = await locator.count()
-                for index in range(count):
-                    raw_text = await locator.nth(index).text_content()
-                    if not raw_text or not raw_text.strip():
+                raw_json = json.loads(txt)
+            except Exception:
+                continue
+            
+            items = [raw_json] if isinstance(raw_json, dict) else raw_json if isinstance(raw_json, list) else []
+            for item in items:
+                if isinstance(item, dict) and item.get('@type') == 'JobPosting':
+                    title = str(item.get('title') or '').strip()
+                    if not title:
                         continue
-                    try:
-                        parsed = json.loads(raw_text.strip())
-                    except json.JSONDecodeError as exc:
-                        logger.debug(f"Error parsing ITViec JSON-LD with selector {item}: {exc}")
-                        continue
-                    items.extend(self._flatten_json_ld_items(parsed))
-            except Exception as exc:
-                logger.debug(f"Error loading ITViec JSON-LD with selector {item}: {exc}")
+                    
+                    hiring_org = item.get('hiringOrganization') or {}
+                    if isinstance(hiring_org, list) and hiring_org:
+                        hiring_org = hiring_org[0] if isinstance(hiring_org[0], dict) else {}
+                    company_name = hiring_org.get('name') if isinstance(hiring_org, dict) else ''
+                    company_url = hiring_org.get('sameAs') if isinstance(hiring_org, dict) else ''
 
-        self._json_ld_cache[cache_key] = items
-        return items
+                    job_loc = item.get('jobLocation') or {}
+                    if isinstance(job_loc, list) and job_loc:
+                        job_loc = job_loc[0] if isinstance(job_loc[0], dict) else {}
+                    address = job_loc.get('address') if isinstance(job_loc, dict) else {}
+                    if isinstance(address, dict):
+                        loc_parts = [address.get('streetAddress'), address.get('addressLocality'), address.get('addressRegion')]
+                        location = ', '.join([str(p).strip() for p in loc_parts if p and str(p).strip()])
+                    else:
+                        location = str(address or '')
 
-    async def _extract_json_ld(self, page, config: dict) -> str:
-        selector = config.get('selector')
-        schema_type = config.get('schema_type', '')
-        separator = config.get('separator', ', ')
-        paths = config.get('paths')
-        path = config.get('path')
-        template = config.get('template')
+                    desc_raw = item.get('description') or ''
+                    description = BeautifulSoup(desc_raw, 'html.parser').get_text('\n', strip=True)
 
-        if not selector or (not path and not paths):
-            return ''
+                    base_salary = item.get('baseSalary') or {}
+                    salary = 'Thoả thuận'
+                    if isinstance(base_salary, dict):
+                        val = base_salary.get('value') or {}
+                        if isinstance(val, dict):
+                            salary = f"{val.get('minValue', '')} - {val.get('maxValue', '')} {val.get('unitText', '')}".strip()
+                        elif isinstance(val, (int, float, str)):
+                            salary = str(val)
 
-        items = await self._load_json_ld_items(page, selector)
-        for item in items:
-            if not self._matches_schema_type(item, schema_type):
-                continue
+                    contract_type = str(item.get('employmentType') or 'Toàn thời gian').strip()
+                    posted_time = str(item.get('datePosted') or '').strip()
+                    deadline = str(item.get('validThrough') or '').strip()
+                    skills = item.get('skills') or []
+                    sector = ', '.join(skills) if isinstance(skills, list) else str(skills or '')
 
-            if paths:
-                values = [
-                    self._stringify_value(self._resolve_path(item, item_path), separator)
-                    for item_path in paths
-                ]
-                text = separator.join(dict.fromkeys(value for value in values if value))
-            else:
-                text = self._stringify_value(self._resolve_path(item, path), separator)
+                    return {
+                        'title': title,
+                        'company_name': company_name,
+                        'company_url': company_url,
+                        'location': location,
+                        'salary': salary,
+                        'contract_type': contract_type,
+                        'posted_time': posted_time,
+                        'deadline': deadline,
+                        'sector': sector,
+                        'description': description,
+                        'experience_level': '',
+                    }
+        return None
 
-            if text:
-                return template.format(value=text) if template else text
-        return ''
-
-    async def _extract_field(self, page, config: Any) -> str:
-        if not config:
-            return ''
-
-        if not isinstance(config, dict):
-            return await self._extract_text(page, config)
-
-        field_type = config.get('type', 'text')
-        if field_type == 'first':
-            for candidate in config.get('candidates', []):
-                value = await self._extract_field(page, candidate)
-                if value:
-                    return value
-            return ''
-        selector = config.get('selector')
-        if field_type == 'href':
-            return await self._extract_href(page, selector)
-        if field_type == 'multi_text':
-            return await self._extract_multi_text(page, selector, config.get('separator', ', '))
-        if field_type == 'json_ld':
-            return await self._extract_json_ld(page, config)
-        return await self._extract_text(page, selector)
-
-    async def _data_from_page(self, page, selectors: dict[str, Any]) -> Dict[str, Any]:
-        return {
-            'title': await self._extract_field(page, selectors.get('title', '')),
-            'company_name': await self._extract_field(page, selectors.get('company_name', '')),
-            'company_url': await self._extract_field(page, selectors.get('company_url', '')),
-            'contract_type': await self._extract_field(page, selectors.get('contract_type', '')),
-            'deadline': await self._extract_field(page, selectors.get('deadline', '')),
-            'description': await self._extract_field(page, selectors.get('description', '')),
-            'experience_level': await self._extract_field(page, selectors.get('experience_level', '')),
-            'location': await self._extract_field(page, selectors.get('location', '')),
-            'posted_time': await self._extract_field(page, selectors.get('posted_time', '')),
-            'salary': await self._extract_field(page, selectors.get('salary', '')),
-            'sector': await self._extract_field(page, selectors.get('sector', '')),
+    async def extract_fast_path(self, link) -> bool:
+        proxy_url = await self.get_domain_proxy_url()
+        request_kwargs = {
+            'impersonate': 'chrome120',
+            'timeout': 20,
+            'headers': {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+                'Accept-Language': 'en-US,en;q=0.9,vi;q=0.8',
+            }
         }
-
-    async def process_page(self, context: PlaywrightCrawlingContext) -> None:
-        page = context.page
-        request = context.request
-        link_id = request.user_data.get('link_id')
-
-        if not link_id:
-            logger.error("Missing link_id in ITViec extractor request. Skipping.")
-            return
-
-        logger.info(f"Extracting ITViec data with Playwright: {request.url}")
+        if proxy_url:
+            request_kwargs['proxy'] = proxy_url
 
         try:
-            selectors = self.playwright_selectors or self.selectors
-            title_sel = self._first_selector(selectors.get('title', ''))
-            if not title_sel:
-                logger.error("Missing ITViec title selector.")
-                await self.save_job_detail(link_id, {}, is_success=False)
-                return
+            async with curl_requests.AsyncSession() as session:
+                response = await session.get(link.url, **request_kwargs)
+            if response.status_code == 410:
+                # 410 GONE -> Tin đã hết hạn
+                await self.save_job_detail(link.id, {}, is_success=False)
+                logger.info(f"[ITViec Fast Path] Job #{link.id} is 410 Gone (Expired). Marked as FAILED.")
+                return True
+            if response.status_code == 200:
+                data = self._parse_job_posting_json_ld(response.text, link.url)
+                if data and data.get('title'):
+                    await self.save_job_detail(link.id, data, is_success=True)
+                    logger.info(f"[ITViec Fast Path] Extracted: {data['title']} @ {data['company_name']}")
+                    return True
+                else:
+                    await self.save_job_detail(link.id, {}, is_success=False)
+                    return True
+        except Exception as e:
+            logger.warning(f"[ITViec Fast Path] Error on {link.url}: {e}")
+        return False
 
-            await page.wait_for_selector(title_sel, timeout=15000)
+    async def try_process_raw_html(self, context: PlaywrightCrawlingContext) -> bool:
+        return False
 
-            data = await self._data_from_page(page, selectors)
+    async def process_page(self, context: PlaywrightCrawlingContext) -> None:
+        pass
 
-            if not data['title']:
-                logger.error(f"ITViec title was empty after selector matched: {request.url}")
-                await self.save_job_detail(link_id, {}, is_success=False)
-                return
-
-            await self.save_job_detail(link_id, data, is_success=True)
-        except Exception as exc:
-            logger.error(f"Error extracting ITViec data from {request.url}: {exc}")
-            await self.save_job_detail(link_id, {}, is_success=False)

@@ -1,78 +1,263 @@
 <style>
-  body.change-list,
-  body.change-list #container,
-  body.change-list #content,
+  /* =========================================================================
+     1. FORCE EDGE-TO-EDGE FULL-WIDTH LAYOUT (ELIMINATE PADDINGS & MARGINS)
+     ========================================================================= */
+
+  /* Main content container with standard 20px breathing room from sidebar */
+  body.change-list #content {
+    padding: 12px 20px 24px 20px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  body.change-list div[class*="@container"] {
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Inner wrappers stretch 100% with no redundant nested margins/paddings */
   body.change-list #content-main,
   body.change-list #changelist,
   body.change-list #changelist-form,
   body.change-list .result-list-wrapper,
+  body.change-list .changelist-form-container,
   body.change-list .dashboard-result-scroll,
-  body.change-list .simplebar-wrapper,
-  body.change-list .simplebar-mask,
-  body.change-list .simplebar-offset,
-  body.change-list .simplebar-content-wrapper,
-  body.change-list .simplebar-content {
-    max-width: 100%;
-    min-width: 0 !important;
-  }
-
-  body.change-list .simplebar-content-wrapper {
-    overflow-x: auto !important;
-  }
-
-  body.change-list #changelist .results,
-  body.change-list #changelist-form .results,
-  body.change-list #changelist-form .overflow-x-auto,
   body.change-list .results,
-  body.change-list .dashboard-result-scroll {
+  body.change-list .overflow-x-auto,
+  body.change-list .dd-root-wrapper {
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Clean border divider lines, search toolbar container and release space */
+  body.change-list #changelist > div,
+  body.change-list .changelist-form-container,
+  body.change-list .dashboard-result-scroll,
+  body.change-list #changelist-search,
+  body.change-list div.grow > div.flex.flex-col,
+  body.change-list div.grow > div[class*="rounded-t-default"],
+  body.change-list #toolbar {
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+    margin: 0 0 10px 0 !important;
+    border-radius: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  body.change-list #changelist-search > div {
+    width: 100% !important;
+    max-width: 100% !important;
+    background: #111A2E !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    border-radius: 8px !important;
+    box-shadow: none !important;
+    padding: 2px 10px !important;
+    display: flex !important;
+    align-items: center !important;
+  }
+
+  body.change-list #changelist-search #searchbar {
+    background: transparent !important;
+    color: #F8FAFC !important;
+    font-size: 13px !important;
+    width: 100% !important;
+    border: none !important;
+    outline: none !important;
+    padding: 6px 8px !important;
+  }
+
+  body.change-list #changelist-search #searchbar::placeholder {
+    color: #64748B !important;
+  }
+
+  /* =========================================================================
+     2. FORCE FULL-WIDTH DESKTOP TABLE HIERARCHY AT ALL SCREEN SIZES
+     ========================================================================= */
+
+  body.change-list #changelist,
+  body.change-list #changelist-form,
+  body.change-list .result-list-wrapper,
+  body.change-list .dashboard-result-scroll,
+  body.change-list .results,
+  body.change-list .overflow-x-auto {
     display: block !important;
     max-width: 100% !important;
+    width: 100% !important;
     overflow-x: auto !important;
-    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch !important;
+    border-radius: 8px !important;
+    box-sizing: border-box !important;
   }
 
-  body.change-list #changelist table,
-  body.change-list #changelist-form table,
+  body.change-list table#result_list,
   body.change-list .results table,
-  body.change-list .dashboard-result-list,
-  body.change-list #result_list {
+  body.change-list #changelist-form table {
     display: table !important;
-    min-width: max-content !important;
-    table-layout: auto !important;
-    width: max-content !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+    margin: 0 !important;
   }
 
-  body.change-list #result_list thead,
-  body.change-list #result_list tbody {
+  body.change-list table#result_list thead,
+  body.change-list table#result_list thead tr {
+    display: table-header-group !important;
+  }
+
+  body.change-list table#result_list tbody {
     display: table-row-group !important;
   }
 
-  body.change-list #result_list tr {
+  body.change-list table#result_list tr,
+  body.change-list table#result_list tbody tr,
+  body.change-list table#result_list thead tr,
+  body.change-list table#result_list tr.data-row {
     display: table-row !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
   }
 
-  body.change-list #changelist table th,
-  body.change-list #changelist table td,
-  body.change-list #changelist-form table th,
-  body.change-list #changelist-form table td,
-  body.change-list #result_list th,
-  body.change-list #result_list td {
+  body.change-list table#result_list tbody tr:hover {
+    background: rgba(255, 255, 255, 0.03) !important;
+  }
+
+  /* FORCE ALL TH AND TD CELLS TO ALWAYS BE TABLE-CELL */
+  body.change-list table#result_list th,
+  body.change-list table#result_list td,
+  body.change-list table#result_list th.hidden,
+  body.change-list table#result_list td.hidden,
+  body.change-list table#result_list th.flex,
+  body.change-list table#result_list td.flex,
+  body.change-list table#result_list th[class*="hidden"],
+  body.change-list table#result_list td[class*="hidden"] {
     display: table-cell !important;
-    max-width: none !important;
-    min-width: 9rem !important;
-    overflow: visible !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    vertical-align: middle !important;
+    padding: 10px 12px !important;
+    font-size: 12.5px !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    border: none !important;
+    box-sizing: border-box !important;
+  }
+
+  body.change-list table#result_list th:before,
+  body.change-list table#result_list td:before,
+  body.change-list table#result_list th:after,
+  body.change-list table#result_list td:after {
+    display: none !important;
+    content: none !important;
+  }
+
+  /* =========================================================================
+     3. EXPLICIT CLASS-BASED COLUMN WIDTHS FOR EXACT THEAD & TBODY ALIGNMENT
+     ========================================================================= */
+
+  /* Checkbox column */
+  body.change-list table#result_list th.action-checkbox-column,
+  body.change-list table#result_list td.action-checkbox,
+  body.change-list table#result_list .action-checkbox,
+  body.change-list table#result_list .action-checkbox-column {
+    width: 38px !important;
+    min-width: 38px !important;
+    max-width: 38px !important;
+    padding: 10px 6px !important;
+    text-align: center !important;
+  }
+
+  /* ---------------- JobDetail Columns ---------------- */
+  body.model-jobdetail table#result_list th.column-display_title,
+  body.model-jobdetail table#result_list th.field-display_title,
+  body.model-jobdetail table#result_list td.field-display_title {
+    width: 32% !important;
+  }
+  body.model-jobdetail table#result_list th.column-display_company,
+  body.model-jobdetail table#result_list th.field-display_company,
+  body.model-jobdetail table#result_list td.field-display_company {
+    width: 22% !important;
+  }
+  body.model-jobdetail table#result_list th.column-display_salary_badge,
+  body.model-jobdetail table#result_list th.field-display_salary_badge,
+  body.model-jobdetail table#result_list td.field-display_salary_badge {
+    width: 13% !important;
     white-space: nowrap !important;
   }
-
-  body.change-list #result_list .action-checkbox,
-  body.change-list #result_list .action-checkbox-column {
-    min-width: 3rem !important;
-    width: 3rem !important;
+  body.model-jobdetail table#result_list th.column-display_location,
+  body.model-jobdetail table#result_list th.field-display_location,
+  body.model-jobdetail table#result_list td.field-display_location {
+    width: 13% !important;
   }
-  
-  /* Top scrollbar support if enabled */
-  body.change-list .simplebar-horizontal-scrollbar-top .simplebar-track.simplebar-horizontal {
-    top: 0;
-    bottom: auto;
+  body.model-jobdetail table#result_list th.column-display_scraped_at,
+  body.model-jobdetail table#result_list th.field-display_scraped_at,
+  body.model-jobdetail table#result_list td.field-display_scraped_at {
+    width: 11% !important;
+    white-space: nowrap !important;
+  }
+  body.model-jobdetail table#result_list th.column-display_inspect_btn,
+  body.model-jobdetail table#result_list th.field-display_inspect_btn,
+  body.model-jobdetail table#result_list td.field-display_inspect_btn {
+    width: 9% !important;
+    white-space: nowrap !important;
+    text-align: right !important;
+  }
+
+  /* ---------------- JobLink Columns ---------------- */
+  body.model-joblink table#result_list th.column-display_url_preview,
+  body.model-joblink table#result_list th.field-display_url_preview,
+  body.model-joblink table#result_list td.field-display_url_preview {
+    width: 34% !important;
+  }
+  body.model-joblink table#result_list th.column-display_domain_badge,
+  body.model-joblink table#result_list th.field-display_domain_badge,
+  body.model-joblink table#result_list td.field-display_domain_badge {
+    width: 12% !important;
+    white-space: nowrap !important;
+  }
+  body.model-joblink table#result_list th.column-display_keyword,
+  body.model-joblink table#result_list th.field-display_keyword,
+  body.model-joblink table#result_list td.field-display_keyword {
+    width: 14% !important;
+  }
+  body.model-joblink table#result_list th.column-display_status_badge,
+  body.model-joblink table#result_list th.field-display_status_badge,
+  body.model-joblink table#result_list td.field-display_status_badge {
+    width: 12% !important;
+    white-space: nowrap !important;
+  }
+  body.model-joblink table#result_list th.column-display_tried_count,
+  body.model-joblink table#result_list th.field-display_tried_count,
+  body.model-joblink table#result_list td.field-display_tried_count {
+    width: 8% !important;
+    white-space: nowrap !important;
+  }
+  body.model-joblink table#result_list th.column-display_created_at,
+  body.model-joblink table#result_list th.field-display_created_at,
+  body.model-joblink table#result_list td.field-display_created_at {
+    width: 10% !important;
+    white-space: nowrap !important;
+  }
+  body.model-joblink table#result_list th.column-display_actions,
+  body.model-joblink table#result_list th.field-display_actions,
+  body.model-joblink table#result_list td.field-display_actions {
+    width: 10% !important;
+    white-space: nowrap !important;
+    text-align: right !important;
   }
 </style>

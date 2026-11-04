@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.11.15-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -11,13 +11,13 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential \
         curl \
+        tzdata \
         libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
+COPY requirements.txt requirements.lock.txt ./
 RUN pip install --upgrade pip \
-    && pip install -r requirements.txt \
-    && pip install gunicorn \
+    && pip install -r requirements.lock.txt \
     && python -m playwright install --with-deps chromium
 
 COPY . .

@@ -1,0 +1,1825 @@
+{% extends 'admin/base.html' %}
+{% load i18n static %}
+
+{% block title %}Job360 Job Scraper Cluster | {{ site_title|default:_('Command Center') }}{% endblock %}
+
+{% block branding %}
+    {% include "unfold/helpers/site_branding.html" %}
+{% endblock %}
+
+{% block extrahead %}
+
+<style>
+.dd-status-badge-ok {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; border-radius: 20px; font-size: 11px; font-weight: 700; background: rgba(16, 185, 129, 0.15); color: #34D399; border: 1px solid rgba(16, 185, 129, 0.35);
+}
+.dd-status-badge-running {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; border-radius: 20px; font-size: 11px; font-weight: 700; background: rgba(56, 189, 248, 0.15); color: #38BDF8; border: 1px solid rgba(56, 189, 248, 0.35);
+}
+.dd-status-badge-done {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; border-radius: 20px; font-size: 11px; font-weight: 700; background: rgba(129, 140, 248, 0.15); color: #818CF8; border: 1px solid rgba(129, 140, 248, 0.35);
+}
+.dd-status-badge-idle {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; border-radius: 20px; font-size: 11px; font-weight: 700; background: rgba(148, 163, 184, 0.15); color: #94A3B8; border: 1px solid rgba(148, 163, 184, 0.35);
+}
+.dd-status-badge-paused {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; border-radius: 20px; font-size: 11px; font-weight: 700; background: rgba(100, 116, 139, 0.15); color: #64748B; border: 1px solid rgba(100, 116, 139, 0.35);
+}
+</style>
+
+{{ block.super }}
+<link rel="stylesheet" href="/static/app_dashboard/css/crawler_design_system.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="dd-root-wrapper">
+  
+  <!-- =========================================================================
+       1. TOP COMMAND HEADER & ACTION TOOLBAR (TINH GỌN & HIỆN ĐẠI)
+       ========================================================================= -->
+  <div class="dd-top-bar" style="padding: 10px 16px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; background: #111A2E; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px;">
+    
+    <!-- Left: Title & Badges -->
+    <div style="display: flex; align-items: center; gap: 10px;">
+      <div style="width: 32px; height: 32px; border-radius: 8px; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.3); display: flex; align-items: center; justify-content: center; color: #F59E0B;">
+        <svg style="width: 16px; height: 16px;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+        </svg>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <h1 style="font-size: 15px; font-weight: 800; color: #FFFFFF; margin: 0; white-space: nowrap;">Job360 Scraper Cluster</h1>
+        <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); color: #34D399; font-size: 10px; font-weight: 800; letter-spacing: 0.04em;">
+          <span style="width: 5px; height: 5px; border-radius: 50%; background-color: #34D399;"></span>
+          ONLINE
+        </span>
+        <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; background: rgba(147, 51, 234, 0.12); border: 1px solid rgba(147, 51, 234, 0.3); color: #C084FC; font-size: 10px; font-weight: 700;">
+          <span>🤖</span> DeepSeek V4
+        </span>
+      </div>
+    </div>
+
+    <!-- Right: Streamlined Action Suite -->
+    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+      
+      <!-- Trigger Harvest All -->
+      <button onclick="triggerManualCrawl('harvest', 'all')" id="btn-harvest-all" class="dd-btn-emerald" style="padding: 6px 12px; font-size: 12px; height: 32px;" title="Kích hoạt quét thu thập link cho toàn bộ 5 sàn">
+        <svg style="width: 13px; height: 13px;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+        <span>Harvest All</span>
+      </button>
+
+      <!-- Trigger Extract All -->
+      <button onclick="triggerManualCrawl('extract', 'all')" id="btn-extract-all" class="dd-btn-sky" style="padding: 6px 12px; font-size: 12px; height: 32px;" title="Kích hoạt bóc tách JD cho toàn bộ link đang pending">
+        <svg style="width: 13px; height: 13px;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+        </svg>
+        <span>Extract All</span>
+      </button>
+
+      <!-- Auto-Fix Cluster Button -->
+      <button onclick="triggerAutoFixCluster()" id="btn-autofix" class="dd-btn-rose" style="padding: 6px 12px; font-size: 12px; height: 32px;" title="Sửa lỗi link kẹt, dọn dẹp storage hỏng và tối ưu cluster">
+        <span>🛠️ Auto-Fix</span>
+      </button>
+
+      <!-- Re-queue Action (Hiển thị khi có lỗi) -->
+      <button onclick="handleRequeueFailed()" id="btn-requeue" class="dd-btn-amber" style="padding: 6px 12px; font-size: 12px; height: 32px; display: {% if failed_links and failed_links > 0 %}inline-flex{% else %}none{% endif %};" title="Chuyển toàn bộ link failed về pending để cào lại">
+        <svg style="width: 13px; height: 13px;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+        </svg>
+        <span>Re-queue <strong id="kpi-failed-btn" style="margin-left: 2px;">{{ failed_links }}</strong> Lỗi</span>
+      </button>
+
+      <!-- Custom Dark SaaS Dropdown -->
+      <div class="dd-dropdown-wrapper">
+        <div class="dd-dropdown-btn" id="auto-dropdown-btn" onclick="toggleAutoDropdown()" style="padding: 6px 10px; font-size: 12px; height: 32px;">
+          <span>Auto: <strong id="auto-selected-text" style="color: #38BDF8;">Off</strong></span>
+          <svg style="width: 11px; height: 11px; transition: transform 0.2s;" id="auto-dropdown-arrow" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+          </svg>
+        </div>
+        <div class="dd-dropdown-menu" id="auto-dropdown-menu">
+          <div class="dd-dropdown-item active" data-val="0" onclick="selectAutoOption(0, 'Off')">
+            <span>Tắt (Off)</span>
+            <span class="dd-check" style="color: #38BDF8;">✓</span>
+          </div>
+          <div class="dd-dropdown-item" data-val="10" onclick="selectAutoOption(10, '10s')">
+            <span>10 giây (10s)</span>
+          </div>
+          <div class="dd-dropdown-item" data-val="30" onclick="selectAutoOption(30, '30s')">
+            <span>30 giây (30s)</span>
+          </div>
+          <div class="dd-dropdown-item" data-val="60" onclick="selectAutoOption(60, '60s')">
+            <span>60 giây (60s)</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Manual Refresh Button (Icon-Only Compact) -->
+      <button id="btn-manual-refresh" onclick="fetchLiveStats()" class="dd-btn-ghost" style="padding: 6px 10px; font-size: 12px; height: 32px;" title="Làm mới số liệu realtime">
+        <svg id="refresh-icon" style="width: 13px; height: 13px;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+        </svg>
+      </button>
+
+      <!-- External Portal Link -->
+      <a href="https://job360-eight.vercel.app/admin" target="_blank" class="dd-btn-ghost" style="padding: 6px 12px; font-size: 12px; height: 32px; text-decoration: none;" title="Mở trang chủ người dùng Job360">
+        <span>Portal</span>
+        <svg style="width: 12px; height: 12px;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+        </svg>
+      </a>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" style="position: fixed; bottom: 24px; right: 24px; z-index: 9999; display: flex; flex-direction: column; gap: 8px;"></div>
+
+  <!-- =========================================================================
+       2. SEGMENTED TAB BAR (CONCEPT 3 + DEEPSEEK V4)
+       ========================================================================= -->
+  <div class="dd-tab-bar">
+    <button onclick="switchTab('overview')" id="tab-btn-overview" class="dd-tab-btn active">Overview</button>
+    <button onclick="switchTab('logs')" id="tab-btn-logs" class="dd-tab-btn">Worker Logs</button>
+    <button onclick="switchTab('domains')" id="tab-btn-domains" class="dd-tab-btn">Portal Matrix</button>
+    <button onclick="switchTab('keywords')" id="tab-btn-keywords" class="dd-tab-btn">Keyword Pool</button>
+    <button onclick="switchTab('pipeline')" id="tab-btn-pipeline" class="dd-tab-btn">Vector RAG</button>
+    <button onclick="switchTab('deepseek')" id="tab-btn-deepseek" class="dd-tab-btn" style="color: #C084FC;">🤖 DeepSeek V4</button>
+    <button onclick="switchTab('errors')" id="tab-btn-errors" class="dd-tab-btn" style="color: #FB7185; display: inline-flex; align-items: center; gap: 6px;"><span>🚨 Báo Cáo Lỗi</span> <span id="badge-total-errors" style="background: rgba(239,68,68,0.3); color: #FCA5A5; font-size: 10px; padding: 1px 6px; border-radius: 10px;">{{ failed_links|default:0 }}</span></button>
+  </div>
+
+  <!-- =========================================================================
+       TAB 1: OVERVIEW (EXACT PIXEL-PERFECT CONCEPT 3)
+       ========================================================================= -->
+  <div id="tab-content-overview">
+    
+    <!-- 4 High-Density Telemetry Cards -->
+    <div class="dd-kpi-grid">
+      
+      <!-- Card 1: Crawled Jobs -->
+      <div class="dd-kpi-card">
+        <div class="dd-kpi-header">
+          <span class="dd-kpi-title">Crawled Jobs</span>
+          <span class="dd-kpi-badge-green">+<span id="kpi-today-jobs">{{ new_jobs_today|default:13 }}</span> new</span>
+        </div>
+        <div class="dd-kpi-value" id="kpi-total-jobs">{{ total_jobs|default:"3,653" }}</div>
+        <div class="dd-kpi-subtext">Crawled Jobs</div>
+        <div class="dd-kpi-footer">
+          <span>Vector Coverage:</span>
+          <span style="color: #34D399; font-weight: 700;" id="kpi-vector-coverage">{{ vector_coverage_str|default:"100%" }} pgvector</span>
+        </div>
+      </div>
+
+      <!-- Card 2: Semi-Circular Gauge Meter -->
+      <div class="dd-kpi-card">
+        <div class="dd-kpi-header">
+          <span class="dd-kpi-title">Latency Meter</span>
+          <span class="dd-kpi-badge-green" style="font-size: 10px;">LIVE</span>
+        </div>
+        <div class="gauge-wrapper">
+          <div class="gauge-box">
+            <div class="gauge-arc-track"></div>
+            <div class="gauge-center-label">ZingProxy</div>
+          </div>
+          <div class="gauge-sub-value" id="kpi-proxy-latency">{{ proxy.latency_ms|default:206 }}ms latency meter</div>
+        </div>
+        <div class="dd-kpi-footer">
+          <span style="font-family: monospace;">Exit: {{ proxy.exit_ip|default:"103.99.2.76" }}</span>
+          <span style="color: #34D399; font-weight: 700;">100% Bypass</span>
+        </div>
+      </div>
+
+      <!-- Card 3: Active Sàn -->
+      <div class="dd-kpi-card">
+        <div class="dd-kpi-header">
+          <span class="dd-kpi-title">Active Sàn</span>
+          <span class="dd-kpi-badge-blue">5 / 5 Portals</span>
+        </div>
+        <div class="dd-kpi-value">5</div>
+        <div class="dd-kpi-subtext">Active Sàn</div>
+        <div class="dd-kpi-footer">
+          <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 140px;">TopCV, VNWorks, ITviec...</span>
+          <span style="color: #34D399; font-weight: 700;">Harvest ON</span>
+        </div>
+      </div>
+
+      <!-- Card 4: VIP Keywords -->
+      <div class="dd-kpi-card" onclick="switchTab('keywords')" style="cursor: pointer;" title="Nhấn để mở Keyword Pool">
+        <div class="dd-kpi-header">
+          <span class="dd-kpi-title">VIP Keywords</span>
+          <span class="dd-kpi-badge-amber">9 VIP Design</span>
+        </div>
+        <div class="dd-kpi-value" id="kpi-total-keywords">{{ total_keywords_count|default:28 }}</div>
+        <div class="dd-kpi-subtext">Keyword Pool (Click để mở) ↗</div>
+        <div class="dd-kpi-footer">
+          <span>AI Engine:</span>
+          <span style="color: #C084FC; font-weight: 700;">DeepSeek V4</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Middle Grid: Crawl Throughput Chart + 24/7 Engine Daemons -->
+    <div class="dd-middle-grid">
+      
+      <!-- Chart Panel (7 cols) -->
+      <div class="dd-card-panel">
+        <div>
+          <div class="dd-panel-header">
+            <div>
+              <h2 class="dd-panel-title">Crawl Throughput</h2>
+              <div class="dd-panel-subtitle">Throughput per day & Error tracking</div>
+            </div>
+            <div class="dd-chart-legend">
+              <span class="dd-legend-success">
+                <span class="dd-dot" style="background-color: #10B981;"></span> Success Rates
+              </span>
+              <span class="dd-legend-error">
+                <span class="dd-dot" style="background-color: #F43F5E;"></span> Error Rates
+              </span>
+            </div>
+          </div>
+          <div style="width: 100%; height: 210px; min-height: 210px; position: relative;">
+            <canvas id="crawlerThroughputChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- 24/7 Daemons Status Panel (5 cols) -->
+      <div class="dd-card-panel">
+        <div>
+          <div class="dd-panel-header">
+            <h2 class="dd-panel-title">24/7 Worker Engine Daemon Status</h2>
+            <span style="font-size: 11px; color: #64748B;">Docker Services</span>
+          </div>
+          
+          <div class="dd-daemons-grid">
+            <div class="dd-daemon-pill-ok">WORKER-01: OK</div>
+            <div class="dd-daemon-pill-ok">WORKER-02: OK</div>
+            <div class="dd-daemon-pill-ok">SCHEDULER: OK</div>
+            <div class="dd-daemon-pill-ok">PARSER: OK</div>
+            <div class="dd-daemon-pill-warn" onclick="switchTab('errors')" style="cursor: pointer;" title="Nhấn để xem chi tiết Báo Cáo Lỗi & Phân Tích AI">ERROR-HANDLER: WARNING ⚠️</div>
+            <div class="dd-daemon-pill-ok">PROXY-MGR: OK</div>
+          </div>
+        </div>
+
+        <div style="padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.06); display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #94A3B8; margin-top: 10px;">
+          <span>Cluster: <strong style="color: #F8FAFC;">542 MB / 4 GB</strong> (CPU: <strong style="color: #34D399;">4.2%</strong>)</span>
+          <div style="display: flex; gap: 6px;">
+            <button onclick="switchTab('deepseek'); runDeepSeekDoctor();" class="dd-mini-btn" style="background: rgba(147,51,234,0.15); color: #C084FC; border-color: rgba(147,51,234,0.3);">
+              🤖 AI V4 Chẩn Đoán
+            </button>
+            <button onclick="triggerAutoFixCluster()" class="dd-mini-btn" style="background: rgba(244,63,94,0.15); color: #FB7185; border-color: rgba(244,63,94,0.3);">
+              🛠️ Sửa Lỗi
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Section: Target Portals & Recent Crawls Matrix Table -->
+    <div class="dd-table-panel">
+      <div class="dd-panel-header">
+        <div>
+          <h2 class="dd-panel-title">Target Portals & Recent Crawls Matrix</h2>
+          <div class="dd-panel-subtitle">Trạng thái thu thập, bóc tách và điều khiển từng sàn</div>
+        </div>
+        <div style="display: flex; gap: 8px;">
+          <button onclick="triggerManualCrawl('harvest', 'all')" class="dd-mini-btn dd-mini-btn-emerald">
+            ▶ Harvest 5 Sàn
+          </button>
+          <button onclick="triggerManualCrawl('extract', 'all')" class="dd-mini-btn dd-mini-btn-sky">
+            ⚡ Extract 5 Sàn
+          </button>
+          <button onclick="switchTab('domains')" style="background: none; border: none; font-size: 12px; font-weight: 700; color: #38BDF8; cursor: pointer; margin-left: 8px;">
+            Cấu hình chi tiết →
+          </button>
+        </div>
+      </div>
+
+      <div style="overflow-x: auto;">
+        <table class="dd-data-table">
+          <thead>
+            <tr>
+              <th>Portal Name</th>
+              <th>Harvest / Extract</th>
+              <th>Crawl Status</th>
+              <th style="width: 200px;">Crawl Progress</th>
+              <th>Jobs Found</th>
+              <th>Manual Triggers</th>
+              <th style="text-align: right;">Active</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for domain in domains %}
+            <tr>
+              <td>
+                <div class="dd-portal-name">
+                  <div class="dd-portal-dot" style="background-color: {{ domain.accent }};"></div>
+                  <span>{{ domain.display_name }}</span>
+                </div>
+              </td>
+              <td style="font-weight: 600; color: #CBD5E1;">
+                {{ domain.harvest_runs_per_day }}h / {{ domain.extract_runs_per_day }}e
+              </td>
+              <td>
+                <span class="{{ domain.c_badge }}">{{ domain.c_text }}</span>
+              </td>
+              <td>
+                <div class="dd-progress-container">
+                  <div class="dd-progress-label">
+                    <span>Bóc tách:</span>
+                    <strong style="color: #38BDF8;">{{ domain.pass_rate }}% ({{ domain.success_links }}/{{ domain.links_count }})</strong>
+                  </div>
+                  <div class="dd-progress-track">
+                    <div class="dd-progress-fill" style="width: {{ domain.pass_rate }}%;"></div>
+                  </div>
+                </div>
+              </td>
+              <td style="font-weight: 800; color: #FFFFFF;">{{ domain.jobs_count }} jobs</td>
+              <td>
+                <div style="display: flex; align-items: center; gap: 6px;">
+                  <button onclick="triggerManualCrawl('harvest', '{{ domain.name }}')" class="dd-mini-btn dd-mini-btn-emerald" title="Quét thu thập link mới từ {{ domain.display_name }}">
+                    ▶ Harvest
+                  </button>
+                  <button onclick="triggerManualCrawl('extract', '{{ domain.name }}')" class="dd-mini-btn dd-mini-btn-sky" title="Bóc tách JD cho {{ domain.display_name }}">
+                    ⚡ Extract
+                  </button>
+                </div>
+              </td>
+              <td style="text-align: right;">
+                <label class="dd-switch">
+                  <input type="checkbox" {% if domain.is_active %}checked{% endif %} onchange="toggleDomainAJAX({{ domain.id }}, 'is_active', this.checked)">
+                  <span class="dd-slider"></span>
+                </label>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- =========================================================================
+       TAB 2: WORKER LOGS
+       ========================================================================= -->
+  <div id="tab-content-logs" style="display: none;">
+    <div class="dd-table-panel">
+      <div class="dd-panel-header">
+        <div>
+          <h2 class="dd-panel-title">Worker Execution Realtime Logs</h2>
+          <div class="dd-panel-subtitle">Truy vấn trực tiếp từ bảng DomainRunLog</div>
+        </div>
+        <div style="display: flex; gap: 10px;">
+          <select id="log-filter-domain" class="dd-dropdown-btn" style="padding: 6px 12px; background: #0D1527; color: #FFF; outline: none;" onchange="filterLogsTable()">
+            <option value="all" style="background: #111A2E; color: #FFF;">Tất cả sàn</option>
+            <option value="topcv" style="background: #111A2E; color: #FFF;">TopCV</option>
+            <option value="vnworks" style="background: #111A2E; color: #FFF;">VietnamWorks</option>
+            <option value="itviec" style="background: #111A2E; color: #FFF;">ITviec</option>
+            <option value="topdev" style="background: #111A2E; color: #FFF;">TopDev</option>
+            <option value="linkedin" style="background: #111A2E; color: #FFF;">LinkedIn</option>
+          </select>
+          <select id="log-filter-status" class="dd-dropdown-btn" style="padding: 6px 12px; background: #0D1527; color: #FFF; outline: none;" onchange="filterLogsTable()">
+            <option value="all" style="background: #111A2E; color: #FFF;">Tất cả trạng thái</option>
+            <option value="SUCCESS" style="background: #111A2E; color: #FFF;">SUCCESS</option>
+            <option value="STARTED" style="background: #111A2E; color: #FFF;">STARTED</option>
+            <option value="FAILED" style="background: #111A2E; color: #FFF;">FAILED</option>
+          </select>
+        </div>
+      </div>
+
+      <div style="overflow-x: auto;">
+        <table class="dd-data-table" id="worker-logs-table">
+          <thead>
+            <tr>
+              <th>Domain</th>
+              <th>Mode</th>
+              <th>Status</th>
+              <th>Run #</th>
+              <th>Started At</th>
+              <th>Finished At</th>
+              <th>Items Count</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody id="logs-tbody">
+            {% for log in recent_logs %}
+            <tr class="log-row" data-domain="{{ log.domain|lower }}" data-status="{{ log.status }}">
+              <td style="font-weight: 700; color: #FFFFFF; text-transform: uppercase;">{{ log.domain }}</td>
+              <td><span style="padding: 2px 6px; border-radius: 4px; background: #1E293B; font-family: monospace; font-size: 11px;">{{ log.mode }}</span></td>
+              <td>
+                {% if log.status == 'SUCCESS' %}
+                <span class="dd-status-badge-ok">SUCCESS</span>
+                {% elif log.status == 'STARTED' %}
+                <span class="dd-status-badge-pending">STARTED</span>
+                {% else %}
+                <span style="padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 700; background: rgba(244,63,94,0.15); color: #FB7185; border: 1px solid rgba(244,63,94,0.35);">FAILED</span>
+                {% endif %}
+              </td>
+              <td>{{ log.run_number }}/{{ log.configured_runs }}</td>
+              <td style="font-family: monospace; color: #94A3B8;">{{ log.started_at|date:"H:i:s d/m" }}</td>
+              <td style="font-family: monospace; color: #94A3B8;">{% if log.finished_at %}{{ log.finished_at|date:"H:i:s d/m" }}{% else %}Đang chạy...{% endif %}</td>
+              <td style="font-weight: 700; color: #FFFFFF;">{{ log.items_count }}</td>
+              <td style="max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                {% if log.error_message %}
+                <span style="color: #FB7185; cursor: pointer;" onclick="alert('Lỗi: {{ log.error_message|escapejs }}')">⚠️ {{ log.error_message }}</span>
+                {% else %}
+                <span style="color: #34D399; font-weight: 600;">✓ OK</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       TAB 3: PORTAL MATRIX
+       ========================================================================= -->
+  <div id="tab-content-domains" style="display: none;">
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px;">
+      {% for domain in domains %}
+      <div class="dd-card-panel" style="gap: 16px;">
+        <div>
+          <div class="dd-panel-header">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <div class="dd-portal-dot" style="background-color: {{ domain.accent }};"></div>
+              <h3 style="font-size: 15px; font-weight: 800; color: #FFFFFF; text-transform: uppercase; margin: 0;">{{ domain.display_name }}</h3>
+            </div>
+            <span style="font-size: 12px; font-weight: 700; color: #34D399;">{{ domain.pass_rate }}% PASS</span>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 12px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px;">
+              <span style="color: #CBD5E1; font-weight: 600;">Trạng thái sàn:</span>
+              <label class="dd-switch">
+                <input type="checkbox" {% if domain.is_active %}checked{% endif %} onchange="toggleDomainAJAX({{ domain.id }}, 'is_active', this.checked)">
+                <span class="dd-slider"></span>
+              </label>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px;">
+              <span style="color: #CBD5E1; font-weight: 600;">Harvester (Thu thập link):</span>
+              <label class="dd-switch">
+                <input type="checkbox" {% if domain.is_harvest_enabled %}checked{% endif %} onchange="toggleDomainAJAX({{ domain.id }}, 'is_harvest_enabled', this.checked)">
+                <span class="dd-slider"></span>
+              </label>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px;">
+              <span style="color: #CBD5E1; font-weight: 600;">Extractor (Bóc tách JD):</span>
+              <label class="dd-switch">
+                <input type="checkbox" {% if domain.is_extract_enabled %}checked{% endif %} onchange="toggleDomainAJAX({{ domain.id }}, 'is_extract_enabled', this.checked)">
+                <span class="dd-slider"></span>
+              </label>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px;">
+              <span style="color: #CBD5E1; font-weight: 600;">ZingProxy Xoay Vòng:</span>
+              <label class="dd-switch">
+                <input type="checkbox" {% if domain.is_proxy_enabled %}checked{% endif %} onchange="toggleDomainAJAX({{ domain.id }}, 'is_proxy_enabled', this.checked)">
+                <span class="dd-slider"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div style="padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.06); display: flex; justify-content: space-between; align-items: center; font-size: 12px;">
+          <div style="display: flex; gap: 6px;">
+            <button onclick="triggerManualCrawl('harvest', '{{ domain.name }}')" class="dd-mini-btn dd-mini-btn-emerald">
+              ▶ Harvest
+            </button>
+            <button onclick="triggerManualCrawl('extract', '{{ domain.name }}')" class="dd-mini-btn dd-mini-btn-sky">
+              ⚡ Extract
+            </button>
+          </div>
+          <a href="/admin/app_dashboard/targetdomain/{{ domain.id }}/change/" class="dd-btn-ghost" style="padding: 4px 10px; font-size: 11px;">
+            Cấu hình →
+          </a>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       TAB 4: KEYWORD POOL
+       ========================================================================= -->
+  <div id="tab-content-keywords" style="display: none; gap: 16px; flex-direction: column;">
+    
+    <!-- Action Panel: Thêm Từ Khóa Thủ Công (Manual Keyword Add Flow) -->
+    <div class="dd-card-panel" style="border-left: 4px solid #10B981;">
+      <div class="dd-panel-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div style="width: 36px; height: 36px; border-radius: 8px; background: rgba(16,185,129,0.18); border: 1px solid rgba(16,185,129,0.35); display: flex; align-items: center; justify-content: center; font-size: 18px;">
+            🎯
+          </div>
+          <div>
+            <h2 class="dd-panel-title">Thêm Từ Khóa Quét Thủ Công (Add Manual Keyword to Pool)</h2>
+            <div class="dd-panel-subtitle">Bổ sung tức thì từ khóa vào hàng đợi quét tự động của Harvester trên 5 sàn tuyển dụng</div>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span class="dd-kpi-badge-green" id="kpi-pool-active-count"><span id="count-total-pool">{{ total_keywords_count|default:28 }}</span> Active Keywords</span>
+        </div>
+      </div>
+
+      <!-- Input Form -->
+      <div style="display: flex; gap: 10px; align-items: center; margin-top: 14px; flex-wrap: wrap;">
+        <div style="position: relative; flex: 1; min-width: 260px;">
+          <input type="text" id="input-new-keyword" placeholder="Nhập từ khóa mới (ví dụ: QA/QC, Project Owner, PM, Automation Tester, Flutter...)" 
+                 onkeydown="if(event.key==='Enter'){event.preventDefault();submitAddKeyword();}"
+                 style="width: 100%; background: #0D1527; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 10px 14px; font-size: 13px; color: #FFFFFF; outline: none; transition: border-color 0.2s;" />
+        </div>
+        <button type="button" id="btn-submit-keyword" onclick="submitAddKeyword()" 
+                class="dd-mini-btn dd-mini-btn-emerald" style="padding: 10px 20px; font-size: 13px; font-weight: 700; height: auto; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+          <span>➕</span><span>Thêm Vào Pool</span>
+        </button>
+      </div>
+
+      <!-- Quick 1-Click Suggestions -->
+      <div style="margin-top: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <span style="font-size: 11px; font-weight: 700; color: #94A3B8; text-transform: uppercase;">Gợi ý 1-chạm:</span>
+        <button type="button" onclick="quickAddKeyword('QA/QC')" class="dd-quick-pill" style="background: rgba(16,185,129,0.12); color: #34D399; border: 1px solid rgba(16,185,129,0.3); padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;">+ QA/QC</button>
+        <button type="button" onclick="quickAddKeyword('Quality Assurance')" class="dd-quick-pill" style="background: rgba(16,185,129,0.12); color: #34D399; border: 1px solid rgba(16,185,129,0.3); padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;">+ Quality Assurance</button>
+        <button type="button" onclick="quickAddKeyword('Quality Control')" class="dd-quick-pill" style="background: rgba(16,185,129,0.12); color: #34D399; border: 1px solid rgba(16,185,129,0.3); padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;">+ Quality Control</button>
+        <button type="button" onclick="quickAddKeyword('PO')" class="dd-quick-pill" style="background: rgba(139,92,246,0.12); color: #A78BFA; border: 1px solid rgba(139,92,246,0.3); padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;">+ PO</button>
+        <button type="button" onclick="quickAddKeyword('Project Owner')" class="dd-quick-pill" style="background: rgba(139,92,246,0.12); color: #A78BFA; border: 1px solid rgba(139,92,246,0.3); padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;">+ Project Owner</button>
+        <button type="button" onclick="quickAddKeyword('Product Owner')" class="dd-quick-pill" style="background: rgba(139,92,246,0.12); color: #A78BFA; border: 1px solid rgba(139,92,246,0.3); padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;">+ Product Owner</button>
+        <button type="button" onclick="quickAddKeyword('PM')" class="dd-quick-pill" style="background: rgba(139,92,246,0.12); color: #A78BFA; border: 1px solid rgba(139,92,246,0.3); padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;">+ PM</button>
+        <button type="button" onclick="quickAddKeyword('Project Manager')" class="dd-quick-pill" style="background: rgba(139,92,246,0.12); color: #A78BFA; border: 1px solid rgba(139,92,246,0.3); padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;">+ Project Manager</button>
+        <button type="button" onclick="quickAddKeyword('Tester')" class="dd-quick-pill" style="background: rgba(16,185,129,0.12); color: #34D399; border: 1px solid rgba(16,185,129,0.3); padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;">+ Tester</button>
+        <button type="button" onclick="quickAddKeyword('Automation Tester')" class="dd-quick-pill" style="background: rgba(16,185,129,0.12); color: #34D399; border: 1px solid rgba(16,185,129,0.3); padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;">+ Automation Tester</button>
+      </div>
+    </div>
+
+    <!-- VIP Design Focus Keywords (Ưu Tiên Quét Số 1) -->
+    <div class="dd-card-panel" style="border-left: 4px solid #F59E0B;">
+      <div class="dd-panel-header">
+        <div>
+          <h2 class="dd-panel-title">VIP Design Focus Keywords (Ưu Tiên Quét Số 1)</h2>
+          <div class="dd-panel-subtitle">Tự động ưu tiên cào hàng ngày cho mảng Product Design, UX/UI và Figma</div>
+        </div>
+        <span class="dd-kpi-badge-amber">{{ vip_design_keywords|length }} VIP Topics</span>
+      </div>
+
+      <div id="container-design-keywords" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px;">
+        {% for kw in vip_design_keywords %}
+        <div id="kw-card-{{ kw.id }}" style="background: #0D1527; border: 1px solid rgba(255,255,255,0.07); border-radius: 8px; padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; opacity: {% if kw.is_active %}1{% else %}0.5{% endif %};">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <div id="kw-dot-{{ kw.id }}" onclick="toggleKeywordStatus({{ kw.id }})" style="width: 8px; height: 8px; border-radius: 50%; background-color: {% if kw.is_active %}#F59E0B{% else %}#64748B{% endif %}; cursor: pointer;" title="Nhấn để Bật/Tắt hoạt động"></div>
+            <span style="font-size: 13px; font-weight: 700; color: #FFFFFF;">{{ kw.name }}</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <span style="font-size: 9px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: rgba(245,158,11,0.15); color: #FBBF24;">VIP</span>
+            <button type="button" onclick="deleteKeyword({{ kw.id }}, '{{ kw.name }}')" style="background: none; border: none; color: #64748B; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px;" title="Xóa từ khóa">&times;</button>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- Categorized Grid (QA/QC, PO/PM, Engineering, Data/AI) -->
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px;">
+      
+      <!-- Panel 1: QA / QC (Quality Assurance & Control) -->
+      <div class="dd-card-panel" style="border-left: 4px solid #10B981;">
+        <div class="dd-panel-header" style="margin-bottom: 12px;">
+          <div>
+            <h3 style="font-size: 13px; font-weight: 700; color: #34D399; text-transform: uppercase; margin: 0;">QA / QC & Software Testing (<span id="count-qa-qc">{{ qa_qc_keywords|length }}</span>)</h3>
+            <div style="font-size: 11px; color: #94A3B8; margin-top: 2px;">Kiểm thử phần mềm, Quality Assurance, Quality Control & Automation Test</div>
+          </div>
+          <span style="font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 4px; background: rgba(16,185,129,0.15); color: #34D399; border: 1px solid rgba(16,185,129,0.3);">QA/QC</span>
+        </div>
+        <div id="container-qa_qc-keywords" style="display: flex; flex-wrap: wrap; gap: 8px;">
+          {% for kw in qa_qc_keywords %}
+          <span id="kw-card-{{ kw.id }}" style="padding: 6px 12px; border-radius: 8px; background: #0D1527; border: 1px solid rgba(16,185,129,0.25); font-size: 12px; font-weight: 600; color: #E2E8F0; display: inline-flex; align-items: center; gap: 8px; opacity: {% if kw.is_active %}1{% else %}0.5{% endif %};">
+            <span id="kw-dot-{{ kw.id }}" onclick="toggleKeywordStatus({{ kw.id }})" style="width: 6px; height: 6px; border-radius: 50%; background-color: {% if kw.is_active %}#34D399{% else %}#64748B{% endif %}; cursor: pointer;" title="Nhấn để Bật/Tắt hoạt động"></span>
+            <span>{{ kw.name }}</span>
+            <button type="button" onclick="deleteKeyword({{ kw.id }}, '{{ kw.name }}')" style="background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 14px; line-height: 1; padding: 0;" title="Xóa từ khóa">&times;</button>
+          </span>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Panel 2: Product & Project Management (PO / PM) -->
+      <div class="dd-card-panel" style="border-left: 4px solid #8B5CF6;">
+        <div class="dd-panel-header" style="margin-bottom: 12px;">
+          <div>
+            <h3 style="font-size: 13px; font-weight: 700; color: #A78BFA; text-transform: uppercase; margin: 0;">Project & Product Management (PO / PM) (<span id="count-management">{{ management_keywords|length }}</span>)</h3>
+            <div style="font-size: 11px; color: #94A3B8; margin-top: 2px;">Quản trị Dự án, Chủ sở hữu Sản phẩm & Quản lý Quy trình Agile/Scrum</div>
+          </div>
+          <span style="font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 4px; background: rgba(139,92,246,0.15); color: #A78BFA; border: 1px solid rgba(139,92,246,0.3);">PO/PM</span>
+        </div>
+        <div id="container-management-keywords" style="display: flex; flex-wrap: wrap; gap: 8px;">
+          {% for kw in management_keywords %}
+          <span id="kw-card-{{ kw.id }}" style="padding: 6px 12px; border-radius: 8px; background: #0D1527; border: 1px solid rgba(139,92,246,0.25); font-size: 12px; font-weight: 600; color: #E2E8F0; display: inline-flex; align-items: center; gap: 8px; opacity: {% if kw.is_active %}1{% else %}0.5{% endif %};">
+            <span id="kw-dot-{{ kw.id }}" onclick="toggleKeywordStatus({{ kw.id }})" style="width: 6px; height: 6px; border-radius: 50%; background-color: {% if kw.is_active %}#A78BFA{% else %}#64748B{% endif %}; cursor: pointer;" title="Nhấn để Bật/Tắt hoạt động"></span>
+            <span>{{ kw.name }}</span>
+            <button type="button" onclick="deleteKeyword({{ kw.id }}, '{{ kw.name }}')" style="background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 14px; line-height: 1; padding: 0;" title="Xóa từ khóa">&times;</button>
+          </span>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Panel 3: Engineering Keywords -->
+      <div class="dd-card-panel" style="border-left: 4px solid #38BDF8;">
+        <div class="dd-panel-header" style="margin-bottom: 12px;">
+          <div>
+            <h3 style="font-size: 13px; font-weight: 700; color: #38BDF8; text-transform: uppercase; margin: 0;">Engineering & Tech Stack (<span id="count-engineering">{{ engineering_keywords|length }}</span>)</h3>
+            <div style="font-size: 11px; color: #94A3B8; margin-top: 2px;">Lập trình viên: Frontend, Backend, Fullstack, DevOps & Kiến trúc Cloud</div>
+          </div>
+          <span style="font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 4px; background: rgba(56,189,248,0.15); color: #38BDF8; border: 1px solid rgba(56,189,248,0.3);">TECH</span>
+        </div>
+        <div id="container-engineering-keywords" style="display: flex; flex-wrap: wrap; gap: 8px;">
+          {% for kw in engineering_keywords %}
+          <span id="kw-card-{{ kw.id }}" style="padding: 6px 12px; border-radius: 8px; background: #0D1527; border: 1px solid rgba(255,255,255,0.08); font-size: 12px; font-weight: 600; color: #E2E8F0; display: inline-flex; align-items: center; gap: 8px; opacity: {% if kw.is_active %}1{% else %}0.5{% endif %};">
+            <span id="kw-dot-{{ kw.id }}" onclick="toggleKeywordStatus({{ kw.id }})" style="width: 6px; height: 6px; border-radius: 50%; background-color: {% if kw.is_active %}#38BDF8{% else %}#64748B{% endif %}; cursor: pointer;" title="Nhấn để Bật/Tắt hoạt động"></span>
+            <span>{{ kw.name }}</span>
+            <button type="button" onclick="deleteKeyword({{ kw.id }}, '{{ kw.name }}')" style="background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 14px; line-height: 1; padding: 0;" title="Xóa từ khóa">&times;</button>
+          </span>
+          {% endfor %}
+          {% for kw in devops_keywords %}
+          <span id="kw-card-{{ kw.id }}" style="padding: 6px 12px; border-radius: 8px; background: #0D1527; border: 1px solid rgba(255,255,255,0.08); font-size: 12px; font-weight: 600; color: #E2E8F0; display: inline-flex; align-items: center; gap: 8px; opacity: {% if kw.is_active %}1{% else %}0.5{% endif %};">
+            <span id="kw-dot-{{ kw.id }}" onclick="toggleKeywordStatus({{ kw.id }})" style="width: 6px; height: 6px; border-radius: 50%; background-color: {% if kw.is_active %}#F59E0B{% else %}#64748B{% endif %}; cursor: pointer;" title="Nhấn để Bật/Tắt hoạt động"></span>
+            <span>{{ kw.name }}</span>
+            <button type="button" onclick="deleteKeyword({{ kw.id }}, '{{ kw.name }}')" style="background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 14px; line-height: 1; padding: 0;" title="Xóa từ khóa">&times;</button>
+          </span>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Panel 4: Data Science & AI Keywords -->
+      <div class="dd-card-panel" style="border-left: 4px solid #EC4899;">
+        <div class="dd-panel-header" style="margin-bottom: 12px;">
+          <div>
+            <h3 style="font-size: 13px; font-weight: 700; color: #F472B6; text-transform: uppercase; margin: 0;">Data Science & AI Keywords (<span id="count-data-ai">{{ data_ai_keywords|length }}</span>)</h3>
+            <div style="font-size: 11px; color: #94A3B8; margin-top: 2px;">Trí tuệ nhân tạo, Kỹ sư Dữ liệu & Phân tích nghiệp vụ dữ liệu</div>
+          </div>
+          <span style="font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 4px; background: rgba(236,72,153,0.15); color: #F472B6; border: 1px solid rgba(236,72,153,0.3);">AI/DATA</span>
+        </div>
+        <div id="container-data_ai-keywords" style="display: flex; flex-wrap: wrap; gap: 8px;">
+          {% for kw in data_ai_keywords %}
+          <span id="kw-card-{{ kw.id }}" style="padding: 6px 12px; border-radius: 8px; background: #0D1527; border: 1px solid rgba(255,255,255,0.08); font-size: 12px; font-weight: 600; color: #E2E8F0; display: inline-flex; align-items: center; gap: 8px; opacity: {% if kw.is_active %}1{% else %}0.5{% endif %};">
+            <span id="kw-dot-{{ kw.id }}" onclick="toggleKeywordStatus({{ kw.id }})" style="width: 6px; height: 6px; border-radius: 50%; background-color: {% if kw.is_active %}#F472B6{% else %}#64748B{% endif %}; cursor: pointer;" title="Nhấn để Bật/Tắt hoạt động"></span>
+            <span>{{ kw.name }}</span>
+            <button type="button" onclick="deleteKeyword({{ kw.id }}, '{{ kw.name }}')" style="background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 14px; line-height: 1; padding: 0;" title="Xóa từ khóa">&times;</button>
+          </span>
+          {% endfor %}
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       TAB 5: VECTOR RAG
+       ========================================================================= -->
+  <div id="tab-content-pipeline" style="display: none;">
+    <div class="dd-card-panel">
+      <div class="dd-panel-header">
+        <div>
+          <h2 class="dd-panel-title">pgvector 1024-dim RAG Engine</h2>
+          <div class="dd-panel-subtitle">Giám sát quá trình nhúng vector embedding và hàm match_jobs_from_dashboard</div>
+        </div>
+        <span class="dd-kpi-badge-green">100% Vectorized</span>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px;">
+        <div style="background: #0D1527; border: 1px solid rgba(255,255,255,0.07); border-radius: 8px; padding: 16px;">
+          <div style="font-size: 12px; color: #94A3B8; font-weight: 600;">Tổng số Vector Đã Tạo</div>
+          <div style="font-size: 28px; font-weight: 900; color: #FFFFFF; margin: 4px 0;">{{ total_jobs|default:"3,653" }}</div>
+          <div style="font-size: 12px; color: #34D399; font-weight: 700;">Độ phủ: 100.0%</div>
+        </div>
+        <div style="background: #0D1527; border: 1px solid rgba(255,255,255,0.07); border-radius: 8px; padding: 16px;">
+          <div style="font-size: 12px; color: #94A3B8; font-weight: 600;">Model Vectorizer</div>
+          <div style="font-size: 28px; font-weight: 900; color: #FFFFFF; margin: 4px 0;">text-embed-3</div>
+          <div style="font-size: 12px; color: #38BDF8; font-weight: 700;">Kích thước: 1024 chiều</div>
+        </div>
+        <div style="background: #0D1527; border: 1px solid rgba(255,255,255,0.07); border-radius: 8px; padding: 16px;">
+          <div style="font-size: 12px; color: #94A3B8; font-weight: 600;">Độ trễ truy vấn RPC</div>
+          <div style="font-size: 28px; font-weight: 900; color: #FFFFFF; margin: 4px 0;">&lt; 18 ms</div>
+          <div style="font-size: 12px; color: #34D399; font-weight: 700;">Cosine Distance Index</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       TAB 6: DEEPSEEK V4 AI ASSISTANT & SMART PARSER
+       ========================================================================= -->
+  <div id="tab-content-deepseek" style="display: none; flex-direction: column; gap: 16px;">
+    
+    <!-- Banner DeepSeek Info -->
+    <div class="dd-card-panel" style="border-left: 4px solid #9333EA;">
+      <div class="dd-panel-header">
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <div style="width: 36px; height: 36px; border-radius: 8px; background: rgba(147,51,234,0.2); border: 1px solid #9333EA; display: flex; align-items: center; justify-content: center; font-size: 20px;">
+            🤖
+          </div>
+          <div>
+            <h2 class="dd-panel-title" style="color: #FFFFFF;">DeepSeek V4 Intelligent Processing Engine</h2>
+            <div class="dd-panel-subtitle">Hỗ trợ chẩn đoán sự cố cluster, bóc tách cấu trúc JD và chuẩn hóa dữ liệu thông minh</div>
+          </div>
+        </div>
+        <span class="dd-ai-badge">DeepSeek V4 (deepseek-chat)</span>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; font-size: 13px;">
+        <div style="background: #0D1527; padding: 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+          <span style="color: #94A3B8; font-size: 11px;">Mô hình LLM:</span>
+          <div style="font-weight: 700; color: #C084FC; margin-top: 4px;">DeepSeek V4 Architecture</div>
+        </div>
+        <div style="background: #0D1527; padding: 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+          <span style="color: #94A3B8; font-size: 11px;">Mục đích ứng dụng:</span>
+          <div style="font-weight: 700; color: #38BDF8; margin-top: 4px;">Bóc tách JD & Auto-Diagnosis</div>
+        </div>
+        <div style="background: #0D1527; padding: 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+          <span style="color: #94A3B8; font-size: 11px;">Độ trễ trung bình:</span>
+          <div style="font-weight: 700; color: #34D399; margin-top: 4px;">&lt; 380 ms (Ultra Fast)</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2 Grids: AI Doctor & AI JD Parser -->
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+      
+      <!-- Panel 1: DeepSeek Cluster Doctor -->
+      <div class="dd-card-panel">
+        <div>
+          <div class="dd-panel-header">
+            <div>
+              <h2 class="dd-panel-title">🤖 DeepSeek V4 Cluster Doctor</h2>
+              <div class="dd-panel-subtitle">Chẩn đoán nguyên nhân lỗi crawl và gợi ý giải pháp</div>
+            </div>
+            <button onclick="runDeepSeekDoctor()" id="btn-run-doctor" class="dd-btn-purple">
+              <span>Chẩn Đoán Ngay</span>
+            </button>
+          </div>
+
+          <div id="doctor-result-box" style="background: #0D1527; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 16px; min-height: 220px; font-size: 13px;">
+            <div style="color: #94A3B8; text-align: center; padding-top: 60px;">
+              Bấm <strong>"Chẩn Đoán Ngay"</strong> để DeepSeek V4 phân tích 15 lượt cào gần nhất.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Panel 2: DeepSeek Smart JD Parser -->
+      <div class="dd-card-panel">
+        <div>
+          <div class="dd-panel-header">
+            <div>
+              <h2 class="dd-panel-title">⚡ DeepSeek V4 Smart JD Parser</h2>
+              <div class="dd-panel-subtitle">Thử nghiệm bóc tách JD thô thành JSON chuẩn hóa</div>
+            </div>
+            <button onclick="fillSampleJD()" class="dd-mini-btn">
+              Dán JD Mẫu
+            </button>
+          </div>
+
+          <textarea id="jd-input-text" placeholder="Dán nội dung tuyển dụng bất kỳ vào đây để DeepSeek trích xuất mức lương, kỹ năng, kinh nghiệm..." style="width: 100%; height: 90px; background: #0D1527; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 10px; color: #FFFFFF; font-size: 12px; resize: none; margin-bottom: 10px; outline: none;"></textarea>
+
+          <div style="display: flex; justify-content: flex-end; margin-bottom: 10px;">
+            <button onclick="runDeepSeekParser()" id="btn-run-parser" class="dd-btn-sky">
+              <span>⚡ Trích Xuất Bằng DeepSeek V4</span>
+            </button>
+          </div>
+
+          <div id="parser-result-box" style="background: #0D1527; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 12px; max-height: 140px; overflow-y: auto; font-family: monospace; font-size: 11px; color: #38BDF8;">
+            // Kết quả bóc tách JSON sẽ xuất hiện tại đây...
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+  </div>
+
+
+  <!-- =========================================================================
+       TAB 7: BUG CENTER & AI DIAGNOSTIC REPORT
+       ========================================================================= -->
+  <div id="tab-content-errors" style="display: none; flex-direction: column; gap: 20px;">
+
+    <!-- Top Action Banner -->
+    <div class="dd-card-panel" style="border-left: 4px solid #FB7185; background: linear-gradient(135deg, rgba(251,113,133,0.08) 0%, rgba(13,21,39,0.95) 100%);">
+      <div class="dd-panel-header" style="flex-wrap: wrap; gap: 16px;">
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <div style="width: 42px; height: 42px; border-radius: 10px; background: rgba(251,113,133,0.15); border: 1px solid rgba(251,113,133,0.4); display: flex; align-items: center; justify-content: center; font-size: 22px;">
+            🚨
+          </div>
+          <div>
+            <h2 class="dd-panel-title" style="color: #FFFFFF; font-size: 18px;">Trung Tâm Báo Cáo Lỗi & Phân Tích Bug (Crawl Incident Center)</h2>
+            <div class="dd-panel-subtitle">Tự động gom cụm các sự cố bóc tách, giám sát trạng thái HTTP và phân tích nguyên nhân gốc rễ với DeepSeek V4</div>
+          </div>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <button onclick="runAIBugDiagnosis()" id="btn-run-ai-diag" class="dd-btn-sky" style="background: linear-gradient(135deg, #9333EA 0%, #C084FC 100%); border: none; font-weight: 700; box-shadow: 0 4px 14px rgba(147,51,234,0.35);">
+            <span>🤖 AI Phân Tích Bug & Đề Xuất</span>
+          </button>
+          <button onclick="sendErrorReportTelegram()" id="btn-send-tg-report" class="dd-btn-sky" style="background: linear-gradient(135deg, #0284C7 0%, #38BDF8 100%); border: none; font-weight: 700;">
+            <span>📤 Gửi Lên Telegram (Topic 147)</span>
+          </button>
+          <button onclick="fetchErrorStream()" class="dd-mini-btn" style="padding: 8px 14px; font-size: 12px;">
+            🔄 Tải Lại Dữ Liệu
+          </button>
+        </div>
+      </div>
+
+      <!-- Quick Metrics Grid -->
+      <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 14px;">
+        <div style="background: #0D1527; padding: 12px 16px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+          <div style="font-size: 11px; color: #94A3B8; font-weight: 600;">Tổng Link Lỗi Hiện Tại</div>
+          <div id="stat-total-failed" style="font-size: 24px; font-weight: 900; color: #FB7185; margin: 4px 0;">{{ failed_links|default:0 }}</div>
+          <div id="stat-error-rate" style="font-size: 11px; color: #FCA5A5;">Tỷ lệ lỗi toàn sàn: --%</div>
+        </div>
+        <div style="background: #0D1527; padding: 12px 16px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+          <div style="font-size: 11px; color: #94A3B8; font-weight: 600;">Sàn Chịu Ảnh Hưởng Lớn Nhất</div>
+          <div id="stat-top-domain" style="font-size: 24px; font-weight: 900; color: #FBBF24; margin: 4px 0;">--</div>
+          <div id="stat-top-domain-cnt" style="font-size: 11px; color: #FDE68A;">Đang tải...</div>
+        </div>
+        <div style="background: #0D1527; padding: 12px 16px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+          <div style="font-size: 11px; color: #94A3B8; font-weight: 600;">Cụm Lỗi Nghiêm Trọng</div>
+          <div id="stat-critical-clusters" style="font-size: 24px; font-weight: 900; color: #EF4444; margin: 4px 0;">--</div>
+          <div id="stat-critical-desc" style="font-size: 11px; color: #F87171;">Đang phân tích...</div>
+        </div>
+        <div style="background: #0D1527; padding: 12px 16px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+          <div style="font-size: 11px; color: #94A3B8; font-weight: 600;">Khả Năng Khôi Phục (Retryable)</div>
+          <div id="stat-retryable-cnt" style="font-size: 24px; font-weight: 900; color: #34D399; margin: 4px 0;">-- links</div>
+          <div style="font-size: 11px; color: #A7F3D0;">Bảo lưu sau cooldown</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- AI Diagnostic Panel -->
+    <div id="ai-diagnostic-card" class="dd-card-panel" style="border: 1px solid rgba(168,85,247,0.3); background: rgba(168,85,247,0.03);">
+      <div class="dd-panel-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <span style="font-size: 20px;">🤖</span>
+          <div>
+            <h3 class="dd-panel-title" style="color: #C084FC;">DeepSeek V4 AI Chẩn Đoán Nguyên Nhân Gốc Rễ & Đề Xuất</h3>
+            <div id="ai-diag-subtitle" class="dd-panel-subtitle">Nhấn 'AI Phân Tích Bug' ở trên để DeepSeek V4 phân tích dữ liệu trực tiếp</div>
+          </div>
+        </div>
+        <span class="dd-ai-badge" style="background: rgba(168,85,247,0.2); color: #E9D5FF; border: 1px solid #A855F7;">DeepSeek V4 (deepseek-chat)</span>
+      </div>
+
+      <div id="ai-diag-content" style="background: #0D1527; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 18px; font-size: 13px; line-height: 1.6; color: #E2E8F0; min-height: 90px;">
+        <div style="display: flex; align-items: center; justify-content: center; height: 70px; color: #94A3B8; font-style: italic;">
+          ⚡ Chưa có phiên phân tích mới. Hãy nhấn nút [🤖 AI Phân Tích Bug & Đề Xuất] để nhận chẩn đoán toàn diện từ DeepSeek V4.
+        </div>
+      </div>
+    </div>
+
+    <!-- Bug Clusters Section -->
+    <div class="dd-card-panel">
+      <div class="dd-panel-header">
+        <div>
+          <h3 class="dd-panel-title">📦 Tổng Hợp Các Cụm Lỗi (Bug Aggregator by Root-Cause)</h3>
+          <div class="dd-panel-subtitle">Các sự cố được phân loại tự động theo sàn tuyển dụng và bản chất lỗi</div>
+        </div>
+        <span style="font-size: 12px; color: #94A3B8;" id="clusters-count-label">5 cụm lỗi</span>
+      </div>
+
+      <div id="clusters-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; margin-top: 8px;">
+        <!-- Clusters rendered by JS -->
+      </div>
+    </div>
+
+    <!-- Incident Feed Table -->
+    <div class="dd-card-panel">
+      <div class="dd-panel-header" style="flex-wrap: wrap; gap: 12px;">
+        <div>
+          <h3 class="dd-panel-title">📋 Danh Sách Sự Cố Chi Tiết (Incident Feed)</h3>
+          <div class="dd-panel-subtitle">Theo dõi từng URL gặp lỗi bóc tách và thao tác re-queue cá nhân hóa</div>
+        </div>
+        
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <select id="filter-portal-select" onchange="filterIncidentFeed()" style="background: #0D1527; color: #FFFFFF; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 6px 12px; font-size: 12px; outline: none;">
+            <option value="ALL">Tất cả sàn (All Portals)</option>
+            <option value="topcv">TopCV</option>
+            <option value="vnworks">VietnamWorks</option>
+            <option value="itviec">ITviec</option>
+            <option value="linkedin">LinkedIn</option>
+            <option value="topdev">TopDev</option>
+          </select>
+        </div>
+      </div>
+
+      <div style="overflow-x: auto; margin-top: 10px;">
+        <table class="dd-table" style="width: 100%;">
+          <thead>
+            <tr>
+              <th style="width: 60px;"># ID</th>
+              <th style="width: 110px;">Sàn</th>
+              <th>URL Công Việc</th>
+              <th style="width: 140px;">Phân Loại</th>
+              <th style="width: 220px;">Nguyên Nhân & Khuyến Nghị</th>
+              <th style="width: 80px; text-align: center;">Thử</th>
+              <th style="width: 110px;">Thời Gian</th>
+              <th style="width: 90px; text-align: right;">Thao Tác</th>
+            </tr>
+          </thead>
+          <tbody id="incident-tbody">
+            <tr>
+              <td colspan="8" style="text-align: center; color: #94A3B8; padding: 24px;">Đang tải danh sách sự cố...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+</div>
+
+<!-- =========================================================================
+     JAVASCRIPT: TABS, MANUAL TRIGGERS, AUTO-FIX, DEEPSEEK V4 AI & LIVE STATS
+     ========================================================================= -->
+<script>
+  // 1. Custom Dropdown Toggle
+  function toggleAutoDropdown() {
+    const menu = document.getElementById('auto-dropdown-menu');
+    const arrow = document.getElementById('auto-dropdown-arrow');
+    if (!menu) return;
+    const isShowing = menu.classList.contains('show');
+    
+    if (isShowing) {
+      menu.classList.remove('show');
+      if (arrow) arrow.style.transform = 'rotate(0deg)';
+    } else {
+      menu.classList.add('show');
+      if (arrow) arrow.style.transform = 'rotate(180deg)';
+    }
+  }
+
+  function selectAutoOption(seconds, label) {
+    const selectedEl = document.getElementById('auto-selected-text');
+    if (selectedEl) selectedEl.innerText = label;
+    
+    const items = document.querySelectorAll('.dd-dropdown-item');
+    items.forEach(it => {
+      if (parseInt(it.getAttribute('data-val')) === seconds) {
+        it.classList.add('active');
+        if (!it.querySelector('.dd-check')) {
+          const check = document.createElement('span');
+          check.className = 'dd-check';
+          check.style.color = '#38BDF8';
+          check.innerText = ' ✓';
+          it.appendChild(check);
+        }
+      } else {
+        it.classList.remove('active');
+        const check = it.querySelector('.dd-check');
+        if (check) check.remove();
+      }
+    });
+
+    toggleAutoDropdown();
+    handleAutoRefreshChange(seconds);
+  }
+
+  document.addEventListener('click', (e) => {
+    const wrapper = document.querySelector('.dd-dropdown-wrapper');
+    if (wrapper && !wrapper.contains(e.target)) {
+      const menu = document.getElementById('auto-dropdown-menu');
+      const arrow = document.getElementById('auto-dropdown-arrow');
+      if (menu) menu.classList.remove('show');
+      if (arrow) arrow.style.transform = 'rotate(0deg)';
+    }
+  });
+
+  // 2. Tab Switching
+  function switchTab(tabId) {
+    const tabs = ['overview', 'logs', 'domains', 'keywords', 'pipeline', 'deepseek', 'errors'];
+    tabs.forEach(t => {
+      const btn = document.getElementById(`tab-btn-${t}`);
+      const content = document.getElementById(`tab-content-${t}`);
+      if (t === tabId) {
+        if (btn) btn.classList.add('active');
+        if (content) content.style.display = (t === 'keywords' || t === 'deepseek' || t === 'errors' ? 'flex' : 'block');
+        if (t === 'errors') fetchErrorStream();
+      } else {
+        if (btn) btn.classList.remove('active');
+        if (content) content.style.display = 'none';
+      }
+    });
+  }
+
+  // --- KEYWORD POOL MANAGEMENT JAVASCRIPT ---
+  function submitAddKeyword() {
+    const input = document.getElementById('input-new-keyword');
+    if (!input) return;
+    const kw = input.value.trim();
+    if (!kw) {
+      showToast('⚠️ Vui lòng nhập tên từ khóa!', 'error');
+      return;
+    }
+    executeAddKeyword(kw);
+  }
+
+  function quickAddKeyword(kw) {
+    executeAddKeyword(kw);
+  }
+
+  function executeAddKeyword(kw) {
+    const btn = document.getElementById('btn-submit-keyword');
+    if (btn) btn.disabled = true;
+
+    const fd = new FormData();
+    fd.append('name', kw);
+
+    fetch('/api/crawler/keyword/add/', {
+      method: 'POST',
+      body: fd
+    })
+    .then(res => res.json())
+    .then(data => {
+      if (btn) btn.disabled = false;
+      if (data.success) {
+        showToast(data.message, 'success');
+        const input = document.getElementById('input-new-keyword');
+        if (input) input.value = '';
+
+        appendKeywordToUI(data.keyword);
+        updateKeywordCounters(data.total_count);
+      } else {
+        showToast('❌ Lỗi: ' + (data.error || 'Không thể thêm từ khóa'), 'error');
+      }
+    })
+    .catch(err => {
+      if (btn) btn.disabled = false;
+      showToast('❌ Lỗi kết nối: ' + err.message, 'error');
+    });
+  }
+
+  function appendKeywordToUI(kw) {
+    if (!kw || !kw.id) return;
+    // Check if already exists in UI
+    const existing = document.getElementById(`kw-card-${kw.id}`);
+    if (existing) {
+      existing.style.opacity = '1';
+      const dot = document.getElementById(`kw-dot-${kw.id}`);
+      if (dot) dot.style.backgroundColor = '#10B981';
+      return;
+    }
+
+    const category = kw.category || 'engineering';
+    let container = document.getElementById(`container-${category}-keywords`);
+    let accent = '#38BDF8';
+    if (category === 'qa_qc') accent = '#34D399';
+    else if (category === 'management') accent = '#A78BFA';
+    else if (category === 'data_ai') accent = '#F472B6';
+    else if (category === 'design') accent = '#F59E0B';
+
+    if (!container) {
+      container = document.getElementById('container-engineering-keywords');
+    }
+
+    if (container) {
+      const chip = document.createElement('span');
+      chip.id = `kw-card-${kw.id}`;
+      chip.style.cssText = `padding: 6px 12px; border-radius: 8px; background: #0D1527; border: 1px solid ${accent}44; font-size: 12px; font-weight: 600; color: #E2E8F0; display: inline-flex; align-items: center; gap: 8px; animation: pulse 0.5s ease;`;
+      chip.innerHTML = `
+        <span id="kw-dot-${kw.id}" onclick="toggleKeywordStatus(${kw.id})" style="width: 6px; height: 6px; border-radius: 50%; background-color: ${accent}; cursor: pointer;" title="Nhấn để Bật/Tắt hoạt động"></span>
+        <span>${kw.name}</span>
+        <button type="button" onclick="deleteKeyword(${kw.id}, '${kw.name}')" style="background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 14px; line-height: 1; padding: 0;" title="Xóa từ khóa">&times;</button>
+      `;
+      container.appendChild(chip);
+
+      // Increment category count
+      const countEl = document.getElementById(`count-${category === 'management' ? 'management' : category}`);
+      if (countEl) {
+        countEl.innerText = (parseInt(countEl.innerText) || 0) + 1;
+      }
+    }
+  }
+
+  function toggleKeywordStatus(id) {
+    const fd = new FormData();
+    fd.append('id', id);
+    fetch('/api/crawler/keyword/toggle/', { method: 'POST', body: fd })
+      .then(res => res.json())
+      .then(data => {
+        if (data.success) {
+          showToast(data.message, 'success');
+          const dot = document.getElementById(`kw-dot-${id}`);
+          const card = document.getElementById(`kw-card-${id}`);
+          if (dot && card) {
+            dot.style.backgroundColor = data.is_active ? '#34D399' : '#64748B';
+            card.style.opacity = data.is_active ? '1' : '0.4';
+          }
+        } else {
+          showToast('❌ ' + (data.error || 'Lỗi thao tác'), 'error');
+        }
+      })
+      .catch(err => showToast('❌ ' + err.message, 'error'));
+  }
+
+  function deleteKeyword(id, name) {
+    if (!confirm(`Bạn có chắc muốn xóa từ khóa "${name}" khỏi Keyword Pool không?`)) return;
+    const fd = new FormData();
+    fd.append('id', id);
+    fetch('/api/crawler/keyword/delete/', { method: 'POST', body: fd })
+      .then(res => res.json())
+      .then(data => {
+        if (data.success) {
+          showToast(data.message, 'success');
+          const card = document.getElementById(`kw-card-${id}`);
+          if (card) card.remove();
+          updateKeywordCounters(data.total_count);
+        } else {
+          showToast('❌ ' + (data.error || 'Lỗi xóa'), 'error');
+        }
+      })
+      .catch(err => showToast('❌ ' + err.message, 'error'));
+  }
+
+  function updateKeywordCounters(total) {
+    if (!total && total !== 0) return;
+    const kpi = document.getElementById('kpi-total-keywords');
+    if (kpi) kpi.innerText = total;
+    const poolCount = document.getElementById('count-total-pool');
+    if (poolCount) poolCount.innerText = total;
+    const badgeCount = document.getElementById('kpi-pool-active-count');
+    if (badgeCount) badgeCount.innerHTML = `<span id="count-total-pool">${total}</span> Active Keywords`;
+  }
+
+  // 3. Toast Notifications
+  function showToast(message, type = 'success') {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+    const toast = document.createElement('div');
+    toast.style.cssText = `padding: 12px 18px; border-radius: 8px; font-size: 13px; font-weight: 700; color: #ffffff; box-shadow: 0 8px 24px rgba(0,0,0,0.5); display: flex; align-items: center; gap: 10px; transition: all 0.3s ease; background: ${type === 'success' ? '#059669' : '#DC2626'}; border: 1px solid rgba(255,255,255,0.2);`;
+    toast.innerHTML = `<span>${type === 'success' ? '✓' : '⚠️'}</span><span>${message}</span>`;
+    container.appendChild(toast);
+    setTimeout(() => {
+      toast.style.opacity = '0';
+      toast.style.transform = 'translateY(10px)';
+      setTimeout(() => toast.remove(), 300);
+    }, 4000);
+  }
+
+  // 4. Trigger Manual Crawl (Harvest / Extract)
+  function triggerManualCrawl(mode, domain = 'all') {
+    const endpoint = mode === 'harvest' ? '/api/crawler/trigger/harvest/' : '/api/crawler/trigger/extract/';
+    const formData = new FormData();
+    formData.append('domain', domain);
+
+    showToast(`Đang gửi lệnh kích hoạt ${mode.toUpperCase()} cho ${domain}...`, 'success');
+
+    fetch(endpoint, {
+      method: 'POST',
+      body: formData
+    })
+    .then(res => res.json())
+    .then(data => {
+      if (data.success) {
+        showToast(data.message, 'success');
+        setTimeout(fetchLiveStats, 2000);
+      } else {
+        showToast(data.error || 'Lỗi khi kích hoạt crawler', 'error');
+      }
+    })
+    .catch(err => showToast(err.message, 'error'));
+  }
+
+  // 5. Trigger Auto-Fix & Repair Cluster
+  function triggerAutoFixCluster() {
+    const btn = document.getElementById('btn-autofix');
+    const originalText = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span>Đang sửa...</span>';
+    }
+
+    showToast('Đang quét và sửa lỗi cluster...', 'success');
+
+    fetch('/api/crawler/autofix/', { method: 'POST' })
+    .then(res => res.json())
+    .then(data => {
+      if (data.success) {
+        showToast(data.message, 'success');
+        const failedEl = document.getElementById('kpi-failed-btn');
+        if (failedEl) failedEl.innerText = '0';
+        const btnRequeue = document.getElementById('btn-requeue');
+        if (btnRequeue) btnRequeue.style.display = 'none';
+        const badgeTotal = document.getElementById('badge-total-errors');
+        if (badgeTotal) badgeTotal.innerText = '0';
+        const statTotal = document.getElementById('stat-total-failed');
+        if (statTotal) statTotal.innerText = '0';
+        setTimeout(fetchLiveStats, 1500);
+      } else {
+        showToast(data.error || 'Lỗi khi sửa cluster', 'error');
+      }
+    })
+    .catch(err => showToast(err.message, 'error'))
+    .finally(() => {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = originalText || `<span>Auto-Fix</span>`;
+      }
+    });
+  }
+
+  // 6. AJAX Re-queue Action
+  function handleRequeueFailed() {
+    const btn = document.getElementById('btn-requeue');
+    if (!btn) return;
+    btn.disabled = true;
+    const originalText = btn.innerHTML;
+    btn.innerHTML = '<span>Đang xử lý...</span>';
+
+    fetch('/api/crawler/requeue/', { method: 'POST' })
+      .then(res => res.json())
+      .then(data => {
+        if (data.success) {
+          showToast(data.message, 'success');
+          btn.innerHTML = `<svg style="width: 14px; height: 14px;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg><span>Re-queue <strong id="kpi-failed-btn">0</strong> Lỗi</span>`;
+          const btnRequeue = document.getElementById('btn-requeue');
+          if (btnRequeue) btnRequeue.style.display = 'none';
+          const badgeTotal = document.getElementById('badge-total-errors');
+          if (badgeTotal) badgeTotal.innerText = '0';
+          const statTotal = document.getElementById('stat-total-failed');
+          if (statTotal) statTotal.innerText = '0';
+          setTimeout(fetchLiveStats, 1000);
+        } else {
+          showToast(data.error || 'Lỗi khi requeue', 'error');
+          btn.innerHTML = originalText;
+        }
+      })
+      .catch(err => {
+        showToast(err.message, 'error');
+        btn.innerHTML = originalText;
+      })
+      .finally(() => {
+        btn.disabled = false;
+      });
+  }
+
+  // 7. AJAX Toggle Domain
+  function toggleDomainAJAX(domainId, fieldName, value) {
+    const formData = new FormData();
+    formData.append('domain_id', domainId);
+    formData.append('field_name', fieldName);
+    formData.append('value', value);
+
+    fetch('/api/crawler/toggle-domain/', {
+      method: 'POST',
+      body: formData
+    })
+    .then(res => res.json())
+    .then(data => {
+      if (data.success) {
+        showToast(`Đã cập nhật ${data.domain} (${fieldName}: ${value ? 'BẬT' : 'TẮT'})`, 'success');
+      } else {
+        showToast(data.error || 'Lỗi cập nhật', 'error');
+      }
+    })
+    .catch(err => showToast(err.message, 'error'));
+  }
+
+  // 8. DeepSeek V4 Doctor Chẩn Đoán Lỗi
+  function runDeepSeekDoctor() {
+    const box = document.getElementById('doctor-result-box');
+    const btn = document.getElementById('btn-run-doctor');
+    if (btn) btn.disabled = true;
+    box.innerHTML = `<div style="display: flex; align-items: center; justify-content: center; height: 180px; gap: 10px; color: #C084FC;"><span style="animation: spin 0.8s linear infinite; font-size: 20px;">🤖</span><span>DeepSeek V4 đang phân tích logs hệ thống...</span></div>`;
+
+    fetch('/api/crawler/ai/diagnose/', { method: 'POST' })
+      .then(res => res.json())
+      .then(res => {
+        if (res.success && res.data) {
+          const d = res.data;
+          const statusBadge = d.status === 'HEALTHY' 
+            ? `<span style="padding: 3px 8px; border-radius: 12px; background: rgba(16,185,129,0.15); color: #34D399; font-weight: 700; font-size: 11px;">HEALTHY</span>`
+            : `<span style="padding: 3px 8px; border-radius: 12px; background: rgba(245,158,11,0.15); color: #FBBF24; font-weight: 700; font-size: 11px;">${d.status}</span>`;
+          
+          let causesHtml = (d.root_causes || []).map(c => `<li style="margin-bottom: 4px; color: #FB7185;">${c}</li>`).join('');
+          let recsHtml = (d.recommendations || []).map(r => `<li style="margin-bottom: 4px; color: #38BDF8;">${r}</li>`).join('');
+
+          box.innerHTML = `
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+              <span style="font-weight: 700; color: #FFFFFF;">Kết quả chẩn đoán DeepSeek V4:</span>
+              ${statusBadge}
+            </div>
+            <p style="color: #CBD5E1; margin-bottom: 12px; line-height: 1.4;">${d.summary}</p>
+            ${causesHtml ? `<div style="font-weight: 700; color: #E2E8F0; font-size: 12px; margin-bottom: 4px;">Nguyên nhân cốt lõi:</div><ul style="margin: 0 0 12px 16px; padding: 0;">${causesHtml}</ul>` : ''}
+            <div style="font-weight: 700; color: #E2E8F0; font-size: 12px; margin-bottom: 4px;">Đề xuất xử lý:</div>
+            <ul style="margin: 0 0 8px 16px; padding: 0;">${recsHtml}</ul>
+            <div style="font-size: 11px; color: #64748B; margin-top: 10px; text-align: right;">Engine: ${d.ai_model || 'DeepSeek V4 (deepseek-chat)'}</div>
+          `;
+        }
+      })
+      .catch(err => {
+        box.innerHTML = `<div style="color: #FB7185; padding: 20px;">Lỗi khi chẩn đoán: ${err.message}</div>`;
+      })
+      .finally(() => {
+        if (btn) btn.disabled = false;
+      });
+  }
+
+  // 9. DeepSeek V4 JD Parser Playground
+  function fillSampleJD() {
+    document.getElementById('jd-input-text').value = `Tuyển dụng Senior UI/UX Designer (Product Design)
+Công ty Công Nghệ FinTech tại Cầu Giấy, Hà Nội.
+Mức lương: 28,000,000 - 45,000,000 VNĐ / tháng.
+Yêu cầu:
+- Tối thiểu 3 năm kinh nghiệm thiết kế UI/UX cho ứng dụng SaaS / B2B.
+- Thành thạo Figma, Design System, UX Research, Prototyping.
+- Chế độ: Làm việc Hybrid (2 ngày Remote / tuần), thưởng quý.`;
+  }
+
+  function runDeepSeekParser() {
+    const text = document.getElementById('jd-input-text').value;
+    if (!text.trim()) {
+      showToast('Vui lòng nhập hoặc dán nội dung JD!', 'error');
+      return;
+    }
+
+    const box = document.getElementById('parser-result-box');
+    const btn = document.getElementById('btn-run-parser');
+    if (btn) btn.disabled = true;
+    box.innerText = '// DeepSeek V4 AI đang phân tích và trích xuất thực thể...';
+
+    const formData = new FormData();
+    formData.append('text', text);
+
+    fetch('/api/crawler/ai/parse-jd/', {
+      method: 'POST',
+      body: formData
+    })
+    .then(res => res.json())
+    .then(res => {
+      if (res.success) {
+        box.innerText = JSON.stringify(res.data, null, 2);
+        showToast('DeepSeek V4 đã bóc tách JD thành công!', 'success');
+      } else {
+        box.innerText = `Lỗi: ${res.error}`;
+      }
+    })
+    .catch(err => {
+      box.innerText = `Lỗi: ${err.message}`;
+    })
+    .finally(() => {
+      if (btn) btn.disabled = false;
+    });
+  }
+
+  // 10. Live Auto Refresh
+  let refreshTimer = null;
+  function handleAutoRefreshChange(seconds) {
+    if (refreshTimer) clearInterval(refreshTimer);
+    const s = parseInt(seconds);
+    if (s > 0) {
+      refreshTimer = setInterval(fetchLiveStats, s * 1000);
+    }
+  }
+
+  function fetchLiveStats() {
+    const icon = document.getElementById('refresh-icon');
+    if (icon) icon.style.animation = 'spin 0.6s linear infinite';
+
+    fetch('/api/crawler/stats/')
+      .then(res => res.json())
+      .then(data => {
+        const totalJobsEl = document.getElementById('kpi-total-jobs');
+        if (totalJobsEl) totalJobsEl.innerText = data.total_jobs;
+        
+        const todayJobsEl = document.getElementById('kpi-today-jobs');
+        if (todayJobsEl) todayJobsEl.innerText = data.new_jobs_today;
+        
+        const proxyLatEl = document.getElementById('kpi-proxy-latency');
+        if (proxyLatEl) proxyLatEl.innerText = `${data.proxy.latency_ms}ms latency meter`;
+        
+        const failedBtnEl = document.getElementById('kpi-failed-btn');
+        if (failedBtnEl) failedBtnEl.innerText = data.failed_links;
+        
+        const btnRequeue = document.getElementById('btn-requeue');
+        if (btnRequeue) btnRequeue.style.display = (data.failed_links > 0 ? 'inline-flex' : 'none');
+
+        const badgeTotal = document.getElementById('badge-total-errors');
+        if (badgeTotal) badgeTotal.innerText = data.failed_links;
+
+        const statTotal = document.getElementById('stat-total-failed');
+        if (statTotal) statTotal.innerText = data.failed_links;
+        
+        initChart(data.chart_dates_json, data.chart_success_json, data.chart_errors_json);
+      })
+      .catch(err => console.error('Fetch stats error:', err))
+      .finally(() => {
+        if (icon) setTimeout(() => icon.style.animation = '', 600);
+      });
+  }
+
+  // 11. Filter Logs Table
+  function filterLogsTable() {
+    const domainFilterEl = document.getElementById('log-filter-domain');
+    const statusFilterEl = document.getElementById('log-filter-status');
+    if (!domainFilterEl || !statusFilterEl) return;
+    
+    const domainFilter = domainFilterEl.value.toLowerCase();
+    const statusFilter = statusFilterEl.value;
+    const rows = document.querySelectorAll('.log-row');
+
+    rows.forEach(r => {
+      const d = r.getAttribute('data-domain');
+      const s = r.getAttribute('data-status');
+      const matchDomain = (domainFilter === 'all' || (d && d.includes(domainFilter)));
+      const matchStatus = (statusFilter === 'all' || s === statusFilter);
+      if (matchDomain && matchStatus) {
+        r.style.display = '';
+      } else {
+        r.style.display = 'none';
+      }
+    });
+  }
+
+  // 12. Chart.js Multi-Line Setup
+  let chartInstance = null;
+  function initChart(dates, successCounts, errorCounts) {
+    const ctx = document.getElementById('crawlerThroughputChart');
+    if (!ctx) return;
+
+    if (chartInstance) {
+      chartInstance.data.labels = dates;
+      chartInstance.data.datasets[0].data = successCounts;
+      chartInstance.data.datasets[1].data = errorCounts;
+      chartInstance.update('none');
+      return;
+    }
+
+    const gradientSuccess = ctx.getContext('2d').createLinearGradient(0, 0, 0, 180);
+    gradientSuccess.addColorStop(0, 'rgba(16, 185, 129, 0.4)');
+    gradientSuccess.addColorStop(1, 'rgba(16, 185, 129, 0.0)');
+
+    chartInstance = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: dates,
+        datasets: [
+          {
+            label: 'Success Rates',
+            data: successCounts,
+            borderColor: '#10B981',
+            borderWidth: 2.5,
+            pointBackgroundColor: '#10B981',
+            pointBorderColor: '#ffffff',
+            pointRadius: 4,
+            fill: true,
+            backgroundColor: gradientSuccess,
+            tension: 0.35,
+          },
+          {
+            label: 'Error Rates',
+            data: errorCounts,
+            borderColor: '#F43F5E',
+            borderWidth: 2,
+            pointBackgroundColor: '#F43F5E',
+            pointRadius: 3,
+            fill: false,
+            tension: 0.35,
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#111A2E',
+            titleColor: '#ffffff',
+            bodyColor: '#10B981',
+            borderColor: 'rgba(255, 255, 255, 0.1)',
+            borderWidth: 1,
+            padding: 10,
+          }
+        },
+        scales: {
+          x: {
+            grid: { color: 'rgba(255, 255, 255, 0.03)', drawBorder: false },
+            ticks: { color: '#64748B', font: { size: 11, weight: '600' } }
+          },
+          y: {
+            grid: { color: 'rgba(255, 255, 255, 0.05)', drawBorder: false },
+            ticks: { color: '#64748B', font: { size: 11 } },
+            beginAtZero: true
+          }
+        }
+      }
+    });
+  }
+
+  // Initial Multi-Line Chart Render & Error Stream Preload
+  document.addEventListener('DOMContentLoaded', () => {
+    initChart(
+      {{ chart_dates_json|safe|default:"['18/08', '19/08', '20/08', '21/08', '22/08', '23/08', '24/08']" }},
+      {{ chart_success_json|safe|default:"[142, 58, 3, 160, 30, 44, 13]" }},
+      {{ chart_errors_json|safe|default:"[6, 2, 0, 7, 2, 2, 0]" }}
+    );
+    setTimeout(fetchErrorStream, 800);
+  });
+
+  // =========================================================================
+  // BUG CENTER & AI ERROR REPORTING JAVASCRIPT
+  // =========================================================================
+  var rawIncidentsData = [];
+
+  function renderMarkdownToHtml(md) {
+    if (!md) return '';
+    var lines = md.split('\n');
+    var out = [];
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (!line) {
+        out.push('<div style="height: 8px;"></div>');
+        continue;
+      }
+      if (line.indexOf('### ') === 0) {
+        out.push('<h4 style="color:#C084FC; margin: 12px 0 6px 0; font-size: 14px;">' + line.substring(4) + '</h4>');
+      } else if (line.indexOf('## ') === 0) {
+        out.push('<h3 style="color:#FFFFFF; margin: 16px 0 8px 0; font-size: 15px; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 4px;">' + line.substring(3) + '</h3>');
+      } else if (line.indexOf('# ') === 0) {
+        out.push('<h2 style="color:#38BDF8; margin: 18px 0 10px 0; font-size: 16px;">' + line.substring(2) + '</h2>');
+      } else if (line.indexOf('- ') === 0 || line.indexOf('* ') === 0) {
+        out.push('<li style="margin-left: 20px; list-style-type: disc; color: #CBD5E1; margin-bottom: 4px;">' + line.substring(2) + '</li>');
+      } else {
+        var formatted = line
+          .split('**').reduce(function(acc, part, idx) { return acc + (idx % 2 === 1 ? '<strong style="color:#FFFFFF;">' + part + '</strong>' : part); }, '')
+          .split('`').reduce(function(acc, part, idx) { return acc + (idx % 2 === 1 ? '<code style="background:rgba(255,255,255,0.1); padding:2px 6px; border-radius:4px; font-family:monospace; color:#38BDF8;">' + part + '</code>' : part); }, '');
+        out.push('<div style="margin-bottom: 4px;">' + formatted + '</div>');
+      }
+    }
+    return out.join('');
+  }
+
+  function fetchErrorStream() {
+    fetch('/api/crawler/errors/stream/')
+      .then(function(res) { return res.json(); })
+      .then(function(res) {
+        if (!res.success) {
+          showToast('❌ Lỗi khi tải dữ liệu bug: ' + (res.error || 'Server error'), 'error');
+          return;
+        }
+        var data = res.data;
+        var statTotal = document.getElementById('stat-total-failed');
+        if (statTotal) statTotal.innerText = data.total_failed;
+        var statRate = document.getElementById('stat-error-rate');
+        if (statRate) statRate.innerText = 'Tỷ lệ lỗi: ' + data.error_rate + '%';
+        var badgeTotal = document.getElementById('badge-total-errors');
+        if (badgeTotal) badgeTotal.innerText = data.total_failed;
+        var failedBtnEl = document.getElementById('kpi-failed-btn');
+        if (failedBtnEl) failedBtnEl.innerText = data.total_failed;
+        var btnRequeue = document.getElementById('btn-requeue');
+        if (btnRequeue) btnRequeue.style.display = (data.total_failed > 0 ? 'inline-flex' : 'none');
+
+        var retryableCount = 0;
+        (data.clusters || []).forEach(function(c) {
+          if (c.is_retryable) retryableCount += c.count;
+        });
+        var statRetry = document.getElementById('stat-retryable-cnt');
+        if (statRetry) statRetry.innerText = retryableCount + ' links';
+
+        // Update Top Domain dynamically
+        var elTopDom = document.getElementById('stat-top-domain');
+        var elTopDomCnt = document.getElementById('stat-top-domain-cnt');
+        if (data.clusters && data.clusters.length > 0) {
+          var countsByDomain = {};
+          data.clusters.forEach(function(c) {
+            var dom = c.domain_label || c.domain || 'Khác';
+            countsByDomain[dom] = (countsByDomain[dom] || 0) + c.count;
+          });
+          var maxDomain = '';
+          var maxCount = 0;
+          for (var d in countsByDomain) {
+            if (countsByDomain[d] > maxCount) {
+              maxCount = countsByDomain[d];
+              maxDomain = d;
+            }
+          }
+          if (maxDomain && elTopDom) {
+            elTopDom.innerText = maxDomain;
+            if (elTopDomCnt) {
+              var pct = Math.round((maxCount / Math.max(data.total_failed, 1)) * 100);
+              elTopDomCnt.innerText = 'Chiếm ' + pct + '% tổng lỗi (' + maxCount + ' links)';
+            }
+          }
+
+          // Update Critical Cluster dynamically
+          var critCluster = data.clusters.find(function(c) { return c.severity === 'CRITICAL'; }) || data.clusters[0];
+          var elCrit = document.getElementById('stat-critical-clusters');
+          var elCritDesc = document.getElementById('stat-critical-desc');
+          if (critCluster && elCrit) {
+            var shortName = critCluster.name.split('—')[1] ? critCluster.name.split('—')[1].trim() : critCluster.name;
+            elCrit.innerText = shortName;
+            if (elCritDesc) elCritDesc.innerText = critCluster.domain_label + ' (' + critCluster.count + ' links - ' + critCluster.severity + ')';
+          }
+        } else {
+          if (elTopDom) elTopDom.innerText = 'Không có';
+          if (elTopDomCnt) elTopDomCnt.innerText = '0 link lỗi';
+          var elCrit = document.getElementById('stat-critical-clusters');
+          if (elCrit) elCrit.innerText = 'Không có';
+          var elCritDesc = document.getElementById('stat-critical-desc');
+          if (elCritDesc) elCritDesc.innerText = 'Hệ thống vận hành tối ưu';
+        }
+
+        renderClusters(data.clusters || []);
+        rawIncidentsData = data.recent_incidents || [];
+        filterIncidentFeed();
+      })
+      .catch(function(err) {
+        showToast('❌ Không thể kết nối API Error Stream: ' + err.message, 'error');
+      });
+  }
+
+  function renderClusters(clusters) {
+    var grid = document.getElementById('clusters-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+    document.getElementById('clusters-count-label').innerText = clusters.length + ' cụm lỗi phát hiện';
+
+    clusters.forEach(function(c) {
+      var card = document.createElement('div');
+      card.style.background = '#0D1527';
+      card.style.border = '1px solid rgba(255,255,255,0.08)';
+      card.style.borderLeft = '4px solid ' + c.badge_color;
+      card.style.borderRadius = '8px';
+      card.style.padding = '16px';
+      card.style.display = 'flex';
+      card.style.flexDirection = 'column';
+      card.style.gap = '10px';
+
+      var sampleLinksHtml = (c.sample_urls || []).slice(0, 2).map(function(u) {
+        return '<div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px;"><a href="' + u + '" target="_blank" style="color: #38BDF8; text-decoration: none;">🔗 ' + u + '</a></div>';
+      }).join('');
+
+      card.innerHTML = 
+        '<div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">' +
+          '<div>' +
+            '<span style="font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 12px; background: rgba(255,255,255,0.08); color: ' + c.badge_color + '; border: 1px solid ' + c.badge_color + '44;">' + c.severity + '</span>' +
+            '<span style="font-size: 11px; color: #94A3B8; margin-left: 6px; font-weight: 600;">' + c.domain_label + '</span>' +
+          '</div>' +
+          '<div style="text-align: right;">' +
+            '<span style="font-size: 16px; font-weight: 900; color: #FFFFFF;">' + c.count + '</span>' +
+            '<span style="font-size: 11px; color: #94A3B8;"> (' + c.percentage + '%)</span>' +
+          '</div>' +
+        '</div>' +
+        '<div style="font-size: 13px; font-weight: 700; color: #F1F5F9; line-height: 1.4;">' + c.name + '</div>' +
+        '<div style="background: rgba(0,0,0,0.25); padding: 8px 10px; border-radius: 6px; font-size: 12px; color: #CBD5E1; border: 1px solid rgba(255,255,255,0.04);">' +
+          '<div style="color: #FB7185; font-size: 11px; font-weight: 600; margin-bottom: 2px;">⚡ Nguyên nhân cốt lõi:</div>' +
+          '<div>' + c.reason + '</div>' +
+        '</div>' +
+        '<div style="background: rgba(0,0,0,0.25); padding: 8px 10px; border-radius: 6px; font-size: 12px; color: #34D399; border: 1px solid rgba(255,255,255,0.04);">' +
+          '<div style="font-size: 11px; font-weight: 600; margin-bottom: 2px;">💡 Khuyến nghị xử lý:</div>' +
+          '<div>' + c.remedy + '</div>' +
+        '</div>' +
+        '<div style="margin-top: 4px;">' +
+          '<div style="font-size: 11px; color: #64748B; font-weight: 600; margin-bottom: 4px;">URL mẫu:</div>' +
+          sampleLinksHtml +
+        '</div>';
+      grid.appendChild(card);
+    });
+  }
+
+  function filterIncidentFeed() {
+    var sel = document.getElementById('filter-portal-select');
+    var val = sel ? sel.value.toLowerCase() : 'all';
+    var tbody = document.getElementById('incident-tbody');
+    if (!tbody) return;
+
+    var filtered = rawIncidentsData;
+    if (val !== 'all') {
+      filtered = rawIncidentsData.filter(function(i) {
+        return (i.domain || '').toLowerCase().indexOf(val) !== -1;
+      });
+    }
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: #94A3B8; padding: 20px;">Không có sự cố nào khớp bộ lọc.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = '';
+    filtered.forEach(function(item) {
+      var tr = document.createElement('tr');
+      tr.id = 'incident-row-' + item.id;
+      
+      var retryBtn = item.is_retryable 
+        ? '<button onclick="requeueIncidentLink(' + item.id + ')" class="dd-mini-btn" style="color: #38BDF8; border-color: rgba(56,189,248,0.3); padding: 2px 8px; font-size: 11px;">Re-queue</button>'
+        : '<span style="font-size: 10px; color: #64748B;">Bỏ qua</span>';
+
+      tr.innerHTML = 
+        '<td style="color: #94A3B8; font-family: monospace; font-size: 11px;">#' + item.id + '</td>' +
+        '<td><span style="display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; background: rgba(255,255,255,0.06); color: #E2E8F0;">' + item.domain + '</span></td>' +
+        '<td style="max-width: 320px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">' +
+          '<a href="' + item.url + '" target="_blank" style="color: #38BDF8; text-decoration: none; font-size: 12px;" title="' + item.url + '">' + item.url + '</a>' +
+        '</td>' +
+        '<td><span style="display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; background: ' + item.badge_color + '22; color: ' + item.badge_color + '; border: 1px solid ' + item.badge_color + '44;">' + item.category + '</span></td>' +
+        '<td style="font-size: 12px; color: #CBD5E1;">' + item.reason + '</td>' +
+        '<td style="text-align: center; font-weight: 700; color: #FB7185;">' + item.tried_count + '</td>' +
+        '<td style="font-size: 11px; color: #94A3B8;">' + item.updated_at + '</td>' +
+        '<td style="text-align: right;">' + retryBtn + '</td>';
+      tbody.appendChild(tr);
+    });
+  }
+
+  function requeueIncidentLink(linkId) {
+    fetch('/api/crawler/requeue-link/' + linkId + '/', { method: 'POST' })
+      .then(function(res) { return res.json(); })
+      .then(function(res) {
+        if (res.success) {
+          showToast('✅ Đã đưa link #' + linkId + ' về hàng đợi PENDING', 'success');
+          var row = document.getElementById('incident-row-' + linkId);
+          if (row) {
+            row.style.opacity = '0.5';
+            row.querySelector('td:last-child').innerHTML = '<span style="color: #34D399; font-size: 10px;">PENDING</span>';
+          }
+          var badgeTotal = document.getElementById('badge-total-errors');
+          if (badgeTotal) {
+            var cur = parseInt(badgeTotal.innerText) || 0;
+            if (cur > 0) badgeTotal.innerText = cur - 1;
+          }
+          var statTotal = document.getElementById('stat-total-failed');
+          if (statTotal) {
+            var curF = parseInt(statTotal.innerText) || 0;
+            if (curF > 0) statTotal.innerText = curF - 1;
+          }
+          var failedBtnEl = document.getElementById('kpi-failed-btn');
+          if (failedBtnEl) {
+            var curB = parseInt(failedBtnEl.innerText) || 0;
+            if (curB > 0) failedBtnEl.innerText = curB - 1;
+          }
+        } else {
+          showToast('❌ Lỗi: ' + (res.error || 'Server error'), 'error');
+        }
+      })
+      .catch(function(e) { showToast('❌ ' + e.message, 'error'); });
+  }
+
+  function runAIBugDiagnosis() {
+    var btn = document.getElementById('btn-run-ai-diag');
+    var content = document.getElementById('ai-diag-content');
+    var subtitle = document.getElementById('ai-diag-subtitle');
+    
+    if (btn) btn.disabled = true;
+    if (content) {
+      content.innerHTML = 
+        '<div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; gap: 12px;">' +
+          '<div class="dd-spinner" style="width: 28px; height: 28px; border: 3px solid rgba(168,85,247,0.2); border-top-color: #C084FC; border-radius: 50%; animation: spin 1s linear infinite;"></div>' +
+          '<div style="color: #C084FC; font-weight: 600; font-size: 13px;">DeepSeek V4 đang phân tích cấu trúc bug và trích xuất nguyên nhân gốc rễ...</div>' +
+        '</div>';
+    }
+
+    fetch('/api/crawler/errors/ai-diagnose/', { method: 'POST' })
+      .then(function(res) { return res.json(); })
+      .then(function(res) {
+        if (btn) btn.disabled = false;
+        if (!res.success) {
+          showToast('❌ Lỗi DeepSeek AI: ' + (res.error || 'Lỗi server'), 'error');
+          if (content) content.innerHTML = '<div style="color: #EF4444;">Không thể chẩn đoán: ' + (res.error || '') + '</div>';
+          return;
+        }
+
+        var data = res.data;
+        if (subtitle) subtitle.innerText = 'Đã chẩn đoán lúc ' + (data.analyzed_at || 'vừa xong') + ' bởi ' + data.ai_model;
+        if (content) {
+          content.innerHTML = renderMarkdownToHtml(data.analysis_markdown);
+        }
+        showToast('✨ DeepSeek V4 đã hoàn tất phân tích bug!', 'success');
+      })
+      .catch(function(err) {
+        if (btn) btn.disabled = false;
+        if (content) content.innerHTML = '<div style="color: #EF4444;">Lỗi kết nối API DeepSeek: ' + err.message + '</div>';
+        showToast('❌ Lỗi kết nối: ' + err.message, 'error');
+      });
+  }
+
+  function sendErrorReportTelegram() {
+    var btn = document.getElementById('btn-send-tg-report');
+    if (btn) btn.disabled = true;
+    showToast('📤 Đang gửi báo cáo sự cố sang Telegram Topic 147...', 'info');
+
+    fetch('/api/crawler/errors/send-telegram/', { method: 'POST' })
+      .then(function(res) { return res.json(); })
+      .then(function(res) {
+        if (btn) btn.disabled = false;
+        if (res.success) {
+          showToast('✅ ' + res.message, 'success');
+        } else {
+          showToast('❌ Lỗi gửi Telegram: ' + (res.error || 'Unknown'), 'error');
+        }
+      })
+      .catch(function(err) {
+        if (btn) btn.disabled = false;
+        showToast('❌ Lỗi kết nối gửi Telegram: ' + err.message, 'error');
+      });
+  }
+
+</script>
+{% endblock %}

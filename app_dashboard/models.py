@@ -131,6 +131,7 @@ class DomainRunLog(models.Model):
         ('STARTED', 'Started'),
         ('SUCCESS', 'Success'),
         ('FAILED', 'Failed'),
+        ('EXPIRED', 'Expired'),
     )
 
     domain = models.CharField(max_length=100, verbose_name="Domain")
@@ -147,6 +148,29 @@ class DomainRunLog(models.Model):
     def __str__(self):
         return f"{self.domain} {self.mode} {self.run_date} #{self.run_number}/{self.configured_runs}"
 
+    @property
+    def duration_seconds(self) -> int:
+        if not self.started_at:
+            return 0
+        end_time = self.finished_at or timezone.now()
+        delta = end_time - self.started_at
+        return max(0, int(delta.total_seconds()))
+
+    @property
+    def duration_display(self) -> str:
+        secs = self.duration_seconds
+        if self.status == 'STARTED' and not self.finished_at:
+            m, s = divmod(secs, 60)
+            return f"Đang chạy ({m}m {s:02d}s)" if m > 0 else f"Đang chạy ({s}s)"
+        
+        m, s = divmod(secs, 60)
+        h, m = divmod(m, 60)
+        if h > 0:
+            return f"{h}h {m:02d}m {s:02d}s"
+        if m > 0:
+            return f"{m}m {s:02d}s"
+        return f"{s}s"
+
     class Meta:
         ordering = ['-started_at', '-id']
         indexes = [
@@ -162,6 +186,7 @@ class JobLink(models.Model):
         ('PROCESSING', 'Processing'),
         ('SUCCESS', 'Success'),
         ('FAILED', 'Failed'),
+        ('EXPIRED', 'Expired'),
     )
 
     url = models.URLField(max_length=1000, unique=True, verbose_name="URL Công việc")

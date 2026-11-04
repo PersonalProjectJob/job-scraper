@@ -1,0 +1,9 @@
+# Initial local validation: web only; workers require explicit opt-in.
+services:
+  web:
+    command: >
+      sh -c "python manage.py collectstatic --noinput && python -m gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers $${GUNICORN_WORKERS:-2} --timeout $${GUNICORN_TIMEOUT:-120}"
+  harvester:
+    profiles: [workers]
+  extractor:
+    profiles: [workers]

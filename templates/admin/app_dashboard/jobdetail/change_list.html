@@ -1,10 +1,422 @@
 {% extends "admin/change_list.html" %}
+{% load i18n static %}
 
 {% block extrastyle %}
   {{ block.super }}
+  <link rel="stylesheet" href="/static/app_dashboard/css/crawler_design_system.css">
   {% include "admin/app_dashboard/includes/changelist_scroll_style.html" %}
+  <style>
+    .jd-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 1024px) {
+      .jd-kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 640px) {
+      .jd-kpi-grid { grid-template-columns: 1fr; }
+    }
+    .jd-kpi-card {
+      background: #111A2E;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.35);
+    }
+    .jd-kpi-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #94A3B8;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .jd-kpi-num {
+      font-size: 26px;
+      font-weight: 900;
+      color: #FFFFFF;
+      margin: 4px 0 2px 0;
+      line-height: 1;
+    }
+    .jd-kpi-sub {
+      font-size: 11px;
+      font-weight: 600;
+      color: #64748B;
+    }
+    .jd-quick-tabs {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .jd-tab-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      text-decoration: none;
+      background: #111A2E;
+      color: #94A3B8;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      transition: all 0.15s ease;
+    }
+    .jd-tab-chip:hover {
+      background: #1E2D4A;
+      color: #FFFFFF;
+      border-color: #38BDF8;
+    }
+    .jd-tab-chip.active {
+      background: rgba(56, 189, 248, 0.15);
+      color: #38BDF8;
+      border-color: #0284C7;
+    }
+
+    /* Modal / Drawer */
+    .jd-modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.75);
+      backdrop-filter: blur(4px);
+      z-index: 99999;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .jd-modal-backdrop.show {
+      display: flex;
+    }
+    .jd-modal-card {
+      background: #0D1527;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 14px;
+      max-width: 860px;
+      width: 100%;
+      max-height: 90vh;
+      overflow-y: auto;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.8);
+      display: flex;
+      flex-direction: column;
+    }
+  </style>
 {% endblock %}
 
-{% block search %}
-  {% include "admin/app_dashboard/includes/date_range_search.html" %}
+{% block content %}
+<div class="dd-root-wrapper" style="margin-bottom: 10px;">
+  
+  <!-- =========================================================================
+       1. TOP TOOLBAR & CONTROLS (TINH GỌN & HIỆN ĐẠI)
+       ========================================================================= -->
+  <div class="dd-top-bar" style="padding: 10px 16px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; background: #111A2E; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px;">
+    <!-- Left Title & Badges -->
+    <div style="display: flex; align-items: center; gap: 10px;">
+      <div style="width: 32px; height: 32px; border-radius: 8px; background: rgba(147, 51, 234, 0.12); border: 1px solid rgba(147, 51, 234, 0.3); display: flex; align-items: center; justify-content: center; color: #C084FC;">
+        <svg style="width: 16px; height: 16px;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+        </svg>
+      </div>
+      
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <h1 style="font-size: 15px; font-weight: 800; color: #FFFFFF; margin: 0; white-space: nowrap;">Kho Dữ Liệu Việc Làm</h1>
+        
+        <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); color: #34D399; font-size: 10px; font-weight: 800;">
+          <span style="width: 5px; height: 5px; border-radius: 50%; background-color: #34D399;"></span>
+          STRUCTURED JD
+        </span>
+        
+        <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; background: rgba(147, 51, 234, 0.12); border: 1px solid rgba(147, 51, 234, 0.3); color: #C084FC; font-size: 10px; font-weight: 700;">
+          <span>🤖</span> DeepSeek V4 Parser
+        </span>
+      </div>
+    </div>
+
+    <!-- Right Actions Group -->
+    <div style="display: flex; align-items: center; gap: 8px;">
+      <a href="/admin/app_dashboard/joblink/?status__exact=PENDING" class="dd-btn-sky" style="padding: 6px 12px; font-size: 12px; height: 32px; text-decoration: none;" title="Xem các link đang chờ bóc tách">
+        <span>⚡ Xem Links Pending</span>
+      </a>
+
+      <button onclick="window.location.reload()" class="dd-btn-ghost" style="padding: 6px 10px; font-size: 12px; height: 32px;" title="Làm mới danh sách">
+        <svg style="width: 13px; height: 13px;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+        </svg>
+      </button>
+
+      <a href="/admin/" class="dd-btn-ghost" style="padding: 6px 12px; font-size: 12px; height: 32px; text-decoration: none;">
+        <span>← Dashboard</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" style="position: fixed; bottom: 24px; right: 24px; z-index: 999999; display: flex; flex-direction: column; gap: 8px;"></div>
+
+  <!-- =========================================================================
+       2. TOP 4 TELEMETRY KPI STRIP
+       ========================================================================= -->
+  <div class="jd-kpi-grid">
+    <div class="jd-kpi-card">
+      <div class="jd-kpi-title">
+        <span>Tổng Việc Làm Bóc Tách</span>
+        <span style="color: #38BDF8;">Total JDs</span>
+      </div>
+      <div class="jd-kpi-num">{{ total_jobs|default:0 }}</div>
+      <div class="jd-kpi-sub">Đã chuẩn hóa & lưu DB</div>
+    </div>
+
+    <div class="jd-kpi-card">
+      <div class="jd-kpi-title">
+        <span>Mới Hôm Nay</span>
+        <span style="color: #34D399;">24h</span>
+      </div>
+      <div class="jd-kpi-num" style="color: #34D399;">+{{ today_jobs|default:0 }}</div>
+      <div class="jd-kpi-sub">Việc làm cào hôm nay</div>
+    </div>
+
+    <div class="jd-kpi-card">
+      <div class="jd-kpi-title">
+        <span>Có Lương Cụ Thể</span>
+        <span style="color: #FBBF24;">Salary</span>
+      </div>
+      <div class="jd-kpi-num" style="color: #FBBF24;">{{ has_salary_jobs|default:0 }}</div>
+      <div class="jd-kpi-sub">Mức lương công khai</div>
+    </div>
+
+    <div class="jd-kpi-card">
+      <div class="jd-kpi-title">
+        <span>Nguồn Sàn Hoạt Động</span>
+        <span style="color: #C084FC;">Portals</span>
+      </div>
+      <div class="jd-kpi-num" style="color: #C084FC;">{{ active_portals|default:5 }} Sàn</div>
+      <div class="jd-kpi-sub">TopCV, VNWorks, ITviec...</div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       3. SEGMENTED QUICK FILTER TABS
+       ========================================================================= -->
+  <div class="jd-quick-tabs">
+    <a href="?" class="jd-tab-chip {% if not request.GET.q %}active{% endif %}">
+      <span>Tất Cả Việc Làm</span>
+    </a>
+    <a href="?q=topcv" class="jd-tab-chip {% if 'topcv' in request.GET.q %}active{% endif %}">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #10B981;"></span> TopCV
+    </a>
+    <a href="?q=vietnamworks" class="jd-tab-chip {% if 'vietnamworks' in request.GET.q %}active{% endif %}">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #0284C7;"></span> VietnamWorks
+    </a>
+    <a href="?q=itviec" class="jd-tab-chip {% if 'itviec' in request.GET.q %}active{% endif %}">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #EF4444;"></span> ITviec
+    </a>
+    <a href="?q=topdev" class="jd-tab-chip {% if 'topdev' in request.GET.q %}active{% endif %}">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #F59E0B;"></span> TopDev
+    </a>
+    <a href="?q=linkedin" class="jd-tab-chip {% if 'linkedin' in request.GET.q %}active{% endif %}">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #3B82F6;"></span> LinkedIn
+    </a>
+  </div>
+
+</div>
+
+<!-- Render Original ChangeList Content (Search + Table + Pagination) -->
+{{ block.super }}
+
+<!-- =========================================================================
+     4. SLIDE-OVER MODAL / FAST JD READER & DEEPSEEK AI PARSER
+     ========================================================================= -->
+<div class="jd-modal-backdrop" id="jd-modal-backdrop" onclick="closeJobDetailModal(event)">
+  <div class="jd-modal-card" id="jd-modal-content" onclick="event.stopPropagation()">
+    
+    <!-- Modal Header -->
+    <div style="padding: 18px 24px; border-bottom: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; align-items: flex-start;">
+      <div>
+        <h2 style="font-size: 17px; font-weight: 800; color: #FFFFFF; margin: 0;" id="modal-jd-title">Tiêu Đề Công Việc</h2>
+        <div style="font-size: 13px; color: #38BDF8; font-weight: 600; margin-top: 4px;" id="modal-jd-company">Công ty</div>
+      </div>
+      <button onclick="closeJobDetailModal()" style="background: none; border: none; font-size: 24px; color: #94A3B8; cursor: pointer;">&times;</button>
+    </div>
+
+    <!-- Modal Body -->
+    <div style="padding: 20px 24px; display: flex; flex-direction: column; gap: 16px;">
+      
+      <!-- Key Meta Attributes Grid -->
+      <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;">
+        <div style="background: #111A2E; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+          <span style="color: #64748B; font-size: 10px; font-weight: 700; text-transform: uppercase;">Mức Lương</span>
+          <div id="modal-jd-salary" style="font-weight: 800; color: #34D399; margin-top: 2px;">--</div>
+        </div>
+        <div style="background: #111A2E; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+          <span style="color: #64748B; font-size: 10px; font-weight: 700; text-transform: uppercase;">Địa Điểm</span>
+          <div id="modal-jd-location" style="font-weight: 800; color: #CBD5E1; margin-top: 2px;">--</div>
+        </div>
+        <div style="background: #111A2E; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+          <span style="color: #64748B; font-size: 10px; font-weight: 700; text-transform: uppercase;">Kinh Nghiệm</span>
+          <div id="modal-jd-exp" style="font-weight: 800; color: #CBD5E1; margin-top: 2px;">--</div>
+        </div>
+        <div style="background: #111A2E; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+          <span style="color: #64748B; font-size: 10px; font-weight: 700; text-transform: uppercase;">Hạn Nộp</span>
+          <div id="modal-jd-deadline" style="font-weight: 800; color: #FBBF24; margin-top: 2px;">--</div>
+        </div>
+      </div>
+
+      <!-- DeepSeek AI JD Parser Box -->
+      <div style="background: #111A2E; border: 1px solid #9333EA; border-radius: 10px; padding: 16px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size: 16px;">🤖</span>
+            <span style="font-size: 13px; font-weight: 800; color: #C084FC;">DeepSeek V4 Smart JD Parser</span>
+          </div>
+          <button onclick="analyzeJDWithAI()" id="btn-parse-jd" class="dd-btn-purple" style="padding: 4px 10px; font-size: 11px;">
+            <span>Trích Xuất Kỹ Năng / Tech Stack</span>
+          </button>
+        </div>
+        <div id="modal-jd-ai-result" style="color: #CBD5E1; font-size: 12px; line-height: 1.5;">
+          Bấm <strong>"Trích Xuất Kỹ Năng / Tech Stack"</strong> để DeepSeek V4 tự động bóc tách kỹ năng, tech stack, kinh nghiệm và quyền lợi từ JD này.
+        </div>
+      </div>
+
+      <!-- Full JD Description Box -->
+      <div>
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+          <span style="font-size: 12px; font-weight: 700; color: #FFFFFF;">Toàn Văn Mô Tả Công Việc (JD):</span>
+          <button onclick="copyJDDescription()" class="dd-mini-btn" style="font-size: 10px;">📋 Copy JD</button>
+        </div>
+        <div id="modal-jd-description" style="background: #080D1A; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 16px; color: #CBD5E1; font-size: 13px; max-height: 300px; overflow-y: auto; white-space: pre-wrap; line-height: 1.6;"></div>
+      </div>
+
+    </div>
+
+    <!-- Modal Footer Actions -->
+    <div style="padding: 14px 24px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; align-items: center;">
+      <a href="#" id="modal-jd-origin-link" target="_blank" class="dd-btn-sky" style="text-decoration: none;">
+        <span>Xem Tin Tuyển Dụng Gốc Trên Sàn ↗</span>
+      </a>
+      <button onclick="closeJobDetailModal()" class="dd-btn-ghost">
+        <span>Đóng</span>
+      </button>
+    </div>
+
+  </div>
+</div>
+
+<!-- =========================================================================
+     5. JAVASCRIPT FOR JOBDETAIL & DEEPSEEK
+     ========================================================================= -->
+<script>
+  let currentJobDetail = {};
+
+  function openJobDetailModal(jobId) {
+    showJDToast('Đang tải chi tiết việc làm...', 'success');
+    fetch(`/api/crawler/job-detail/${jobId}/`)
+      .then(res => res.json())
+      .then(data => {
+        if (data.success && data.data) {
+          const job = data.data;
+          currentJobDetail = job;
+          
+          document.getElementById('modal-jd-title').innerText = job.title;
+          document.getElementById('modal-jd-company').innerText = job.company_name;
+          document.getElementById('modal-jd-salary').innerText = job.salary;
+          document.getElementById('modal-jd-location').innerText = job.location;
+          document.getElementById('modal-jd-exp').innerText = job.experience_level;
+          document.getElementById('modal-jd-deadline').innerText = job.deadline;
+          document.getElementById('modal-jd-description').innerText = job.description;
+          document.getElementById('modal-jd-origin-link').href = job.job_url;
+          document.getElementById('modal-jd-ai-result').innerHTML = 'Bấm <strong>"Trích Xuất Kỹ Năng / Tech Stack"</strong> để DeepSeek V4 tự động bóc tách từ JD.';
+
+          document.getElementById('jd-modal-backdrop').classList.add('show');
+        } else {
+          showJDToast(data.error || 'Lỗi tải chi tiết', 'error');
+        }
+      })
+      .catch(err => showJDToast(err.message, 'error'));
+  }
+
+  function closeJobDetailModal(e) {
+    document.getElementById('jd-modal-backdrop').classList.remove('show');
+  }
+
+  function copyJDDescription() {
+    const text = document.getElementById('modal-jd-description').innerText;
+    navigator.clipboard.writeText(text).then(() => {
+      showJDToast('Đã sao chép nội dung JD vào Clipboard!', 'success');
+    });
+  }
+
+  function analyzeJDWithAI() {
+    if (!currentJobDetail.description) return;
+    const aiBox = document.getElementById('modal-jd-ai-result');
+    const aiBtn = document.getElementById('btn-parse-jd');
+    aiBtn.disabled = true;
+    aiBox.innerHTML = '<span style="color: #C084FC;">🤖 DeepSeek V4 đang bóc tách kỹ năng và yêu cầu...</span>';
+
+    const formData = new FormData();
+    formData.append('text', currentJobDetail.description);
+
+    fetch('/api/crawler/ai/parse-jd/', {
+      method: 'POST',
+      body: formData
+    })
+    .then(res => res.json())
+    .then(data => {
+      if (data.success && data.data) {
+        const d = data.data;
+        let skills = (d.skills || []).map(s => `<span style="padding: 2px 8px; border-radius: 4px; background: rgba(56,189,248,0.15); border: 1px solid #38BDF8; color: #38BDF8; font-size: 11px; font-weight: 700;">${s}</span>`).join(' ');
+        let benefits = (d.benefits || []).map(b => `<li>${b}</li>`).join('');
+        
+        aiBox.innerHTML = `
+          <div style="margin-bottom: 8px;">
+            <div style="font-weight: 700; color: #FFFFFF; margin-bottom: 4px;">Tech Stack & Kỹ Năng Yêu Cầu:</div>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap;">${skills || '<span style="color:#94A3B8;">Không có</span>'}</div>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px;">
+            <div>
+              <div style="font-weight: 700; color: #FFFFFF; margin-bottom: 2px;">Kinh nghiệm:</div>
+              <div style="color: #FBBF24; font-weight: 600;">${d.experience || 'N/A'}</div>
+            </div>
+            <div>
+              <div style="font-weight: 700; color: #FFFFFF; margin-bottom: 2px;">Quyền lợi chính:</div>
+              <ul style="margin: 0; padding-left: 16px; color: #34D399;">${benefits || '<li>Thoả thuận</li>'}</ul>
+            </div>
+          </div>
+        `;
+      } else {
+        aiBox.innerHTML = `<span style="color: #FB7185;">Lỗi phân tích: ${data.error}</span>`;
+      }
+    })
+    .catch(err => {
+      aiBox.innerHTML = `<span style="color: #FB7185;">Lỗi kết nối AI: ${err.message}</span>`;
+    })
+    .finally(() => {
+      aiBtn.disabled = false;
+    });
+  }
+
+  function showJDToast(message, type = 'success') {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+    const toast = document.createElement('div');
+    toast.style.cssText = `padding: 12px 18px; border-radius: 8px; font-size: 13px; font-weight: 700; color: #ffffff; box-shadow: 0 8px 24px rgba(0,0,0,0.5); display: flex; align-items: center; gap: 10px; transition: all 0.3s ease; background: ${type === 'success' ? '#059669' : '#DC2626'}; border: 1px solid rgba(255,255,255,0.2);`;
+    toast.innerHTML = `<span>${type === 'success' ? '✓' : '⚠️'}</span><span>${message}</span>`;
+    container.appendChild(toast);
+    setTimeout(() => {
+      toast.style.opacity = '0';
+      toast.style.transform = 'translateY(10px)';
+      setTimeout(() => toast.remove(), 300);
+    }, 4000);
+  }
+</script>
 {% endblock %}

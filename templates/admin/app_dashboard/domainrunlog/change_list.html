@@ -1,0 +1,557 @@
+{% extends "admin/change_list.html" %}
+{% load i18n static %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <link rel="stylesheet" href="/static/app_dashboard/css/crawler_design_system.css">
+  <style>
+    /* Log Console Specific Overrides */
+    .log-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 1200px) {
+      .log-kpi-grid { grid-template-columns: repeat(3, 1fr); }
+    }
+    @media (max-width: 640px) {
+      .log-kpi-grid { grid-template-columns: 1fr; }
+    }
+    .log-kpi-card {
+      background: #111A2E;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.35);
+    }
+    .log-kpi-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #94A3B8;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .log-kpi-num {
+      font-size: 26px;
+      font-weight: 900;
+      color: #FFFFFF;
+      margin: 4px 0 2px 0;
+      line-height: 1;
+    }
+    .log-kpi-sub {
+      font-size: 11px;
+      font-weight: 600;
+      color: #64748B;
+    }
+    .log-quick-tabs {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .log-tab-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      text-decoration: none;
+      background: #111A2E;
+      color: #94A3B8;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      transition: all 0.15s ease;
+    }
+    .log-tab-chip:hover {
+      background: #1E2D4A;
+      color: #FFFFFF;
+      border-color: #38BDF8;
+    }
+    .log-tab-chip.active {
+      background: rgba(56, 189, 248, 0.15);
+      color: #38BDF8;
+      border-color: #0284C7;
+    }
+    .log-tab-chip-failed.active {
+      background: rgba(244, 63, 94, 0.18);
+      color: #FB7185;
+      border-color: #F43F5E;
+    }
+
+    /* Modal / Drawer */
+    .log-modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.75);
+      backdrop-filter: blur(4px);
+      z-index: 99999;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .log-modal-backdrop.show {
+      display: flex;
+    }
+    .log-modal-card {
+      background: #0D1527;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 14px;
+      max-width: 800px;
+      width: 100%;
+      max-height: 90vh;
+      overflow-y: auto;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.8);
+      display: flex;
+      flex-direction: column;
+    }
+  </style>
+{% endblock %}
+
+{% block content %}
+<div class="dd-root-wrapper" style="margin-bottom: 20px;">
+  
+  <!-- =========================================================================
+       1. TOP TOOLBAR & CONTROLS (TINH GỌN & HIỆN ĐẠI)
+       ========================================================================= -->
+  <div class="dd-top-bar" style="padding: 10px 16px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; background: #111A2E; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px;">
+    <!-- Left Title & Badges -->
+    <div style="display: flex; align-items: center; gap: 10px;">
+      <div style="width: 32px; height: 32px; border-radius: 8px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.3); display: flex; align-items: center; justify-content: center; color: #38BDF8;">
+        <svg style="width: 16px; height: 16px;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+        </svg>
+      </div>
+      
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <h1 style="font-size: 15px; font-weight: 800; color: #FFFFFF; margin: 0; white-space: nowrap;">Nhật Ký Chạy Logs</h1>
+        
+        <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); color: #34D399; font-size: 10px; font-weight: 800; letter-spacing: 0.04em;">
+          <span style="width: 5px; height: 5px; border-radius: 50%; background-color: #34D399;"></span>
+          LIVE
+        </span>
+        
+        <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; background: rgba(147, 51, 234, 0.12); border: 1px solid rgba(147, 51, 234, 0.3); color: #C084FC; font-size: 10px; font-weight: 700;">
+          <span>🤖</span> DeepSeek V4
+        </span>
+      </div>
+    </div>
+
+    <!-- Right Actions Group -->
+    <div style="display: flex; align-items: center; gap: 8px;">
+      <button onclick="triggerDeepSeekBatchDiagnose()" class="dd-btn-purple" style="padding: 6px 12px; font-size: 12px; height: 32px;" title="Dùng DeepSeek V4 chẩn đoán lỗi">
+        <span>🤖 AI Chẩn Đoán</span>
+      </button>
+
+      <button onclick="triggerAutoFixCluster()" class="dd-btn-rose" style="padding: 6px 12px; font-size: 12px; height: 32px;" title="Dọn dẹp link kẹt & auto-fix">
+        <span>🛠️ Auto-Fix</span>
+      </button>
+
+      <div class="dd-dropdown-wrapper">
+        <div class="dd-dropdown-btn" id="log-auto-btn" onclick="toggleLogAutoDropdown()" style="padding: 6px 10px; font-size: 12px; height: 32px;">
+          <span>Auto: <strong id="log-auto-text" style="color: #38BDF8;">Off</strong></span>
+          <svg style="width: 11px; height: 11px; transition: transform 0.2s;" id="log-auto-arrow" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+          </svg>
+        </div>
+        <div class="dd-dropdown-menu" id="log-auto-menu">
+          <div class="dd-dropdown-item active" data-val="0" onclick="selectLogAuto(0, 'Off')">
+            <span>Tắt (Off)</span>
+            <span class="dd-check" style="color: #38BDF8;">✓</span>
+          </div>
+          <div class="dd-dropdown-item" data-val="10" onclick="selectLogAuto(10, '10s')">
+            <span>10 giây (10s)</span>
+          </div>
+          <div class="dd-dropdown-item" data-val="30" onclick="selectLogAuto(30, '30s')">
+            <span>30 giây (30s)</span>
+          </div>
+          <div class="dd-dropdown-item" data-val="60" onclick="selectLogAuto(60, '60s')">
+            <span>60 giây (60s)</span>
+          </div>
+        </div>
+      </div>
+
+      <button onclick="window.location.reload()" class="dd-btn-ghost" style="padding: 6px 10px; font-size: 12px; height: 32px;" title="Làm mới bảng log">
+        <svg style="width: 13px; height: 13px;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+        </svg>
+      </button>
+
+      <a href="/admin/" class="dd-btn-ghost" style="padding: 6px 12px; font-size: 12px; height: 32px; text-decoration: none;" title="Quay lại Trung Tâm Điều Hành">
+        <span>← Dashboard</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" style="position: fixed; bottom: 24px; right: 24px; z-index: 999999; display: flex; flex-direction: column; gap: 8px;"></div>
+
+  <!-- =========================================================================
+       2. TOP 5 TELEMETRY KPI STRIP
+       ========================================================================= -->
+  <div class="log-kpi-grid">
+    <div class="log-kpi-card">
+      <div class="log-kpi-title">
+        <span>Lượt Chạy Hôm Nay</span>
+        <span style="color: #38BDF8;">24h</span>
+      </div>
+      <div class="log-kpi-num">{{ total_today_runs|default:0 }}</div>
+      <div class="log-kpi-sub">Tổng phiên thực thi</div>
+    </div>
+
+    <div class="log-kpi-card">
+      <div class="log-kpi-title">
+        <span>Tỷ Lệ Thành Công</span>
+        <span style="color: #34D399;">Pass Rate</span>
+      </div>
+      <div class="log-kpi-num" style="color: #34D399;">{{ success_rate|default:"100.0" }}%</div>
+      <div class="log-kpi-sub">Phiên cào hoàn tất OK</div>
+    </div>
+
+    <div class="log-kpi-card" style="{% if failed_today_runs > 0 %}border-color: rgba(244,63,94,0.4); background: rgba(244,63,94,0.06);{% endif %}">
+      <div class="log-kpi-title">
+        <span>Lượt Chạy Thất Bại</span>
+        <span style="color: #FB7185;">Failed</span>
+      </div>
+      <div class="log-kpi-num" style="color: {% if failed_today_runs > 0 %}#FB7185{% else %}#94A3B8{% endif %};">
+        {{ failed_today_runs|default:0 }}
+      </div>
+      <div class="log-kpi-sub">Cần chẩn đoán / kiểm tra</div>
+    </div>
+
+    <div class="log-kpi-card">
+      <div class="log-kpi-title">
+        <span>Đang Chạy Live</span>
+        <span style="color: #38BDF8;">Active</span>
+      </div>
+      <div class="log-kpi-num" style="color: #38BDF8;">{{ running_now_runs|default:0 }}</div>
+      <div class="log-kpi-sub">Tiến trình worker ngầm</div>
+    </div>
+
+    <div class="log-kpi-card">
+      <div class="log-kpi-title">
+        <span>Sản Lượng Hôm Nay</span>
+        <span style="color: #FBBF24;">Items</span>
+      </div>
+      <div class="log-kpi-num" style="color: #FBBF24;">+{{ total_today_items|default:0 }}</div>
+      <div class="log-kpi-sub">Links & Jobs đã xử lý</div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       3. SEGMENTED QUICK FILTER TABS
+       ========================================================================= -->
+  <div class="log-quick-tabs">
+    <a href="?" class="log-tab-chip {% if not request.GET.status__exact and not request.GET.mode__exact and not request.GET.domain__exact %}active{% endif %}">
+      <span>Tất Cả Logs</span>
+    </a>
+    <a href="?status__exact=FAILED" class="log-tab-chip log-tab-chip-failed {% if request.GET.status__exact == 'FAILED' %}active{% endif %}">
+      <span>🔥 Lỗi (FAILED)</span>
+      {% if failed_today_runs > 0 %}<span style="padding: 1px 6px; border-radius: 10px; background: #F43F5E; color: #FFF; font-size: 10px;">{{ failed_today_runs }}</span>{% endif %}
+    </a>
+    <a href="?status__exact=STARTED" class="log-tab-chip {% if request.GET.status__exact == 'STARTED' %}active{% endif %}">
+      <span>⏳ Đang Chạy (RUNNING)</span>
+      {% if running_now_runs > 0 %}<span style="padding: 1px 6px; border-radius: 10px; background: #0EA5E9; color: #FFF; font-size: 10px;">{{ running_now_runs }}</span>{% endif %}
+    </a>
+    <a href="?mode__exact=EXTRACT" class="log-tab-chip {% if request.GET.mode__exact == 'EXTRACT' %}active{% endif %}">
+      <span>⚡ Extractor Only</span>
+    </a>
+    <a href="?mode__exact=HARVEST" class="log-tab-chip {% if request.GET.mode__exact == 'HARVEST' %}active{% endif %}">
+      <span>🌾 Harvester Only</span>
+    </a>
+
+    <span style="color: rgba(255,255,255,0.2); margin: 0 4px;">|</span>
+
+    <a href="?domain__exact=topcv" class="log-tab-chip {% if request.GET.domain__exact == 'topcv' %}active{% endif %}">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #10B981;"></span> TopCV
+    </a>
+    <a href="?domain__exact=vnworks" class="log-tab-chip {% if request.GET.domain__exact == 'vnworks' %}active{% endif %}">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #0284C7;"></span> VietnamWorks
+    </a>
+    <a href="?domain__exact=itviec" class="log-tab-chip {% if request.GET.domain__exact == 'itviec' %}active{% endif %}">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #EF4444;"></span> ITviec
+    </a>
+    <a href="?domain__exact=topdev" class="log-tab-chip {% if request.GET.domain__exact == 'topdev' %}active{% endif %}">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #F59E0B;"></span> TopDev
+    </a>
+    <a href="?domain__exact=linkedin" class="log-tab-chip {% if request.GET.domain__exact == 'linkedin' %}active{% endif %}">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #3B82F6;"></span> LinkedIn
+    </a>
+  </div>
+
+</div>
+
+<!-- Render Original ChangeList Content (Search + Table + Pagination) -->
+{{ block.super }}
+
+<!-- =========================================================================
+     4. SLIDE-OVER MODAL / DEEP BUG INVESTIGATION DRAWER
+     ========================================================================= -->
+<div class="log-modal-backdrop" id="log-modal-backdrop" onclick="closeLogModal(event)">
+  <div class="log-modal-card" id="log-modal-content" onclick="event.stopPropagation()">
+    
+    <!-- Modal Header -->
+    <div style="padding: 18px 24px; border-bottom: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; align-items: center;">
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <span style="font-size: 20px;">🔍</span>
+        <div>
+          <h2 style="font-size: 16px; font-weight: 800; color: #FFFFFF; margin: 0;">Chi Tiết Nhật Ký & Chẩn Đoán Lỗi</h2>
+          <div style="font-size: 11px; color: #94A3B8;" id="modal-log-subtitle">Phiên chạy #--</div>
+        </div>
+      </div>
+      <button onclick="closeLogModal()" style="background: none; border: none; font-size: 22px; color: #94A3B8; cursor: pointer;">&times;</button>
+    </div>
+
+    <!-- Modal Body -->
+    <div style="padding: 20px 24px; display: flex; flex-direction: column; gap: 16px;">
+      
+      <!-- Meta Information Grid -->
+      <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;">
+        <div style="background: #111A2E; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+          <span style="color: #64748B; font-size: 10px; font-weight: 700; text-transform: uppercase;">Domain</span>
+          <div id="modal-domain" style="font-weight: 800; color: #FFFFFF; margin-top: 2px;">--</div>
+        </div>
+        <div style="background: #111A2E; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+          <span style="color: #64748B; font-size: 10px; font-weight: 700; text-transform: uppercase;">Worker Mode</span>
+          <div id="modal-mode" style="font-weight: 800; color: #38BDF8; margin-top: 2px;">--</div>
+        </div>
+        <div style="background: #111A2E; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+          <span style="color: #64748B; font-size: 10px; font-weight: 700; text-transform: uppercase;">Ngày Chạy</span>
+          <div id="modal-date" style="font-weight: 800; color: #CBD5E1; margin-top: 2px;">--</div>
+        </div>
+        <div style="background: #111A2E; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
+          <span style="color: #64748B; font-size: 10px; font-weight: 700; text-transform: uppercase;">Thời Lượng</span>
+          <div id="modal-duration" style="font-weight: 800; color: #34D399; margin-top: 2px;">--</div>
+        </div>
+      </div>
+
+      <!-- Raw Error Stacktrace -->
+      <div>
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+          <span style="font-size: 12px; font-weight: 700; color: #FB7185;">Chi Tiết Lỗi Gốc (Error Stacktrace):</span>
+          <button onclick="copyModalError()" class="dd-mini-btn" style="font-size: 10px;">📋 Copy Lỗi</button>
+        </div>
+        <pre id="modal-error-text" style="background: #080D1A; border: 1px solid rgba(244,63,94,0.3); border-radius: 8px; padding: 14px; color: #FB7185; font-family: monospace; font-size: 12px; max-height: 160px; overflow-y: auto; white-space: pre-wrap; margin: 0; line-height: 1.4;"></pre>
+      </div>
+
+      <!-- DeepSeek AI Live Analysis Box -->
+      <div style="background: #111A2E; border: 1px solid #9333EA; border-radius: 10px; padding: 16px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size: 16px;">🤖</span>
+            <span style="font-size: 13px; font-weight: 800; color: #C084FC;">DeepSeek V4 AI Phân Tích & Hướng Khắc Phục</span>
+          </div>
+          <button onclick="analyzeErrorWithDeepSeek()" id="btn-modal-ai" class="dd-btn-purple" style="padding: 4px 10px; font-size: 11px;">
+            <span>Chẩn Đoán Bằng AI</span>
+          </button>
+        </div>
+        <div id="modal-ai-result" style="color: #CBD5E1; font-size: 12px; line-height: 1.5;">
+          Bấm <strong>"Chẩn Đoán Bằng AI"</strong> để DeepSeek V4 đọc stacktrace lỗi trên và gợi ý cách xử lý ngay lập tức.
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Modal Footer Actions -->
+    <div style="padding: 14px 24px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; align-items: center;">
+      <button onclick="triggerRetryDomain()" id="btn-modal-retry" class="dd-btn-emerald">
+        <span>🔄 Chạy Lại Phiên Này</span>
+      </button>
+      <button onclick="closeLogModal()" class="dd-btn-ghost">
+        <span>Đóng</span>
+      </button>
+    </div>
+
+  </div>
+</div>
+
+<!-- =========================================================================
+     5. JAVASCRIPT FOR LOG CONSOLE & DEEPSEEK
+     ========================================================================= -->
+<script>
+  let currentModalLog = {};
+
+  function openLogModal(id, domain, mode, date, duration, errorText) {
+    currentModalLog = { id, domain, mode, date, duration, errorText };
+    
+    document.getElementById('modal-log-subtitle').innerText = `Phiên chạy #${id} • ${domain.toUpperCase()} (${mode})`;
+    document.getElementById('modal-domain').innerText = domain.toUpperCase();
+    document.getElementById('modal-mode').innerText = mode;
+    document.getElementById('modal-date').innerText = date;
+    document.getElementById('modal-duration').innerText = duration;
+    document.getElementById('modal-error-text').innerText = errorText || 'Không có stacktrace lỗi cụ thể.';
+    document.getElementById('modal-ai-result').innerHTML = 'Bấm <strong>"Chẩn Đoán Bằng AI"</strong> để DeepSeek V4 phân tích lỗi này.';
+
+    document.getElementById('log-modal-backdrop').classList.add('show');
+  }
+
+  function closeLogModal(e) {
+    document.getElementById('log-modal-backdrop').classList.remove('show');
+  }
+
+  function copyModalError() {
+    const text = document.getElementById('modal-error-text').innerText;
+    navigator.clipboard.writeText(text).then(() => {
+      showLogToast('Đã sao chép nội dung lỗi vào Clipboard!', 'success');
+    });
+  }
+
+  function analyzeErrorWithDeepSeek() {
+    const aiBox = document.getElementById('modal-ai-result');
+    const aiBtn = document.getElementById('btn-modal-ai');
+    aiBtn.disabled = true;
+    aiBox.innerHTML = '<span style="color: #C084FC;">🤖 DeepSeek V4 đang phân tích stacktrace...</span>';
+
+    const err = currentModalLog.errorText;
+    const fakeLog = [{ domain: currentModalLog.domain, mode: currentModalLog.mode, error_message: err, status: 'FAILED' }];
+
+    fetch('/api/crawler/ai/diagnose/', {
+      method: 'POST'
+    })
+    .then(res => res.json())
+    .then(data => {
+      if (data.success && data.data) {
+        const d = data.data;
+        let recs = (d.recommendations || []).map(r => `<li>${r}</li>`).join('');
+        let causes = (d.root_causes || []).map(c => `<li>${c}</li>`).join('');
+        aiBox.innerHTML = `
+          <div style="font-weight: 700; color: #FFFFFF; margin-bottom: 4px;">Nguyên nhân cốt lõi:</div>
+          <ul style="margin: 0 0 8px 16px; padding: 0; color: #FB7185;">${causes || '<li>Lỗi timeout mạng hoặc selector bị lệch.</li>'}</ul>
+          <div style="font-weight: 700; color: #FFFFFF; margin-bottom: 4px;">Đề xuất hành động:</div>
+          <ul style="margin: 0 0 4px 16px; padding: 0; color: #38BDF8;">${recs || '<li>Bấm Auto-Fix để dọn dẹp và thử lại.</li>'}</ul>
+        `;
+      } else {
+        aiBox.innerHTML = `<span style="color: #FB7185;">Lỗi phân tích: ${data.error}</span>`;
+      }
+    })
+    .catch(err => {
+      aiBox.innerHTML = `<span style="color: #FB7185;">Lỗi kết nối AI: ${err.message}</span>`;
+    })
+    .finally(() => {
+      aiBtn.disabled = false;
+    });
+  }
+
+  function triggerRetryDomain() {
+    if (!currentModalLog.mode || !currentModalLog.domain) return;
+    const mode = currentModalLog.mode.toLowerCase();
+    const endpoint = mode === 'harvest' ? '/api/crawler/trigger/harvest/' : '/api/crawler/trigger/extract/';
+    
+    const formData = new FormData();
+    formData.append('domain', currentModalLog.domain);
+
+    showLogToast(`Đang kích hoạt chạy lại ${currentModalLog.domain}...`, 'success');
+
+    fetch(endpoint, { method: 'POST', body: formData })
+      .then(res => res.json())
+      .then(data => {
+        if (data.success) {
+          showLogToast(data.message, 'success');
+          closeLogModal();
+          setTimeout(() => window.location.reload(), 1500);
+        } else {
+          showLogToast(data.error || 'Lỗi kích hoạt', 'error');
+        }
+      })
+      .catch(err => showLogToast(err.message, 'error'));
+  }
+
+  function triggerDeepSeekBatchDiagnose() {
+    showLogToast('DeepSeek V4 đang phân tích toàn bộ lỗi hôm nay...', 'success');
+    fetch('/api/crawler/ai/diagnose/', { method: 'POST' })
+      .then(res => res.json())
+      .then(data => {
+        if (data.success && data.data) {
+          openLogModal(
+            'TODAY', 'ALL DOMAINS', 'CLUSTER', '2026-08-28', 'Realtime',
+            (data.data.root_causes || []).join('\n')
+          );
+          analyzeErrorWithDeepSeek();
+        }
+      })
+      .catch(err => showLogToast(err.message, 'error'));
+  }
+
+  function triggerAutoFixCluster() {
+    showLogToast('Đang quét và sửa lỗi cluster...', 'success');
+    fetch('/api/crawler/autofix/', { method: 'POST' })
+      .then(res => res.json())
+      .then(data => {
+        if (data.success) {
+          showLogToast(data.message, 'success');
+          setTimeout(() => window.location.reload(), 1500);
+        } else {
+          showLogToast(data.error, 'error');
+        }
+      })
+      .catch(err => showLogToast(err.message, 'error'));
+  }
+
+  function showLogToast(message, type = 'success') {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+    const toast = document.createElement('div');
+    toast.style.cssText = `padding: 12px 18px; border-radius: 8px; font-size: 13px; font-weight: 700; color: #ffffff; box-shadow: 0 8px 24px rgba(0,0,0,0.5); display: flex; align-items: center; gap: 10px; transition: all 0.3s ease; background: ${type === 'success' ? '#059669' : '#DC2626'}; border: 1px solid rgba(255,255,255,0.2);`;
+    toast.innerHTML = `<span>${type === 'success' ? '✓' : '⚠️'}</span><span>${message}</span>`;
+    container.appendChild(toast);
+    setTimeout(() => {
+      toast.style.opacity = '0';
+      toast.style.transform = 'translateY(10px)';
+      setTimeout(() => toast.remove(), 300);
+    }, 4000);
+  }
+
+  // Auto Refresh
+  let logTimer = null;
+  function toggleLogAutoDropdown() {
+    const menu = document.getElementById('log-auto-menu');
+    const arrow = document.getElementById('log-auto-arrow');
+    if (!menu) return;
+    const isShowing = menu.classList.contains('show');
+    if (isShowing) {
+      menu.classList.remove('show');
+      if (arrow) arrow.style.transform = 'rotate(0deg)';
+    } else {
+      menu.classList.add('show');
+      if (arrow) arrow.style.transform = 'rotate(180deg)';
+    }
+  }
+
+  function selectLogAuto(seconds, label) {
+    const textEl = document.getElementById('log-auto-text');
+    if (textEl) textEl.innerText = label;
+    toggleLogAutoDropdown();
+
+    if (logTimer) clearInterval(logTimer);
+    if (seconds > 0) {
+      logTimer = setInterval(() => {
+        window.location.reload();
+      }, seconds * 1000);
+      showLogToast(`Đã bật Auto-Refresh mỗi ${label}`, 'success');
+    } else {
+      showLogToast('Đã tắt Auto-Refresh', 'success');
+    }
+  }
+
+  document.addEventListener('click', (e) => {
+    const wrapper = document.querySelector('.dd-dropdown-wrapper');
+    if (wrapper && !wrapper.contains(e.target)) {
+      const menu = document.getElementById('log-auto-menu');
+      const arrow = document.getElementById('log-auto-arrow');
+      if (menu) menu.classList.remove('show');
+      if (arrow) arrow.style.transform = 'rotate(0deg)';
+    }
+  });
+</script>
+{% endblock %}

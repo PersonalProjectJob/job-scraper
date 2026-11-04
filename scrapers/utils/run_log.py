@@ -32,9 +32,9 @@ def _configured_runs_for_mode(domain_config, mode: str) -> int:
     raise ValueError(f'Unsupported run log mode: {mode!r}')
 
 
-def begin_domain_run(domain_config, mode: str) -> DomainRunStart | None:
+def begin_domain_run(domain_config, mode: str, force: bool = False) -> DomainRunStart | None:
     """
-    Create a STARTED run log if today's configured quota is not exhausted.
+    Create a STARTED run log if today's configured quota is not exhausted (or force=True).
 
     The TargetDomain row is locked so multiple worker containers cannot reserve
     the same daily run slot concurrently.
@@ -45,13 +45,13 @@ def begin_domain_run(domain_config, mode: str) -> DomainRunStart | None:
     now = timezone.now()
     run_date = timezone.localdate(now)
     configured_runs = _configured_runs_for_mode(domain_config, mode)
-    if configured_runs <= 0:
+    if not force and configured_runs <= 0:
         return None
 
     with transaction.atomic():
         locked_domain = TargetDomain.objects.select_for_update().get(id=domain_config.id)
         configured_runs = _configured_runs_for_mode(locked_domain, mode)
-        if configured_runs <= 0:
+        if not force and configured_runs <= 0:
             return None
 
         completed_or_started_runs = DomainRunLog.objects.filter(
@@ -59,7 +59,7 @@ def begin_domain_run(domain_config, mode: str) -> DomainRunStart | None:
             mode=mode,
             run_date=run_date,
         ).count()
-        if completed_or_started_runs >= configured_runs:
+        if not force and completed_or_started_runs >= configured_runs:
             return None
 
         run_log = DomainRunLog.objects.create(

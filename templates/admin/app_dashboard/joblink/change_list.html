@@ -1,10 +1,346 @@
 {% extends "admin/change_list.html" %}
+{% load i18n static %}
 
 {% block extrastyle %}
   {{ block.super }}
+  <link rel="stylesheet" href="/static/app_dashboard/css/crawler_design_system.css">
   {% include "admin/app_dashboard/includes/changelist_scroll_style.html" %}
+  <style>
+    .link-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 1200px) {
+      .link-kpi-grid { grid-template-columns: repeat(3, 1fr); }
+    }
+    @media (max-width: 640px) {
+      .link-kpi-grid { grid-template-columns: 1fr; }
+    }
+    .link-kpi-card {
+      background: #111A2E;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.35);
+    }
+    .link-kpi-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #94A3B8;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .link-kpi-num {
+      font-size: 26px;
+      font-weight: 900;
+      color: #FFFFFF;
+      margin: 4px 0 2px 0;
+      line-height: 1;
+    }
+    .link-kpi-sub {
+      font-size: 11px;
+      font-weight: 600;
+      color: #64748B;
+    }
+    .link-quick-tabs {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .link-tab-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      text-decoration: none;
+      background: #111A2E;
+      color: #94A3B8;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      transition: all 0.15s ease;
+    }
+    .link-tab-chip:hover {
+      background: #1E2D4A;
+      color: #FFFFFF;
+      border-color: #38BDF8;
+    }
+    .link-tab-chip.active {
+      background: rgba(56, 189, 248, 0.15);
+      color: #38BDF8;
+      border-color: #0284C7;
+    }
+    .link-tab-chip-pending.active {
+      background: rgba(245, 158, 11, 0.18);
+      color: #FBBF24;
+      border-color: #F59E0B;
+    }
+    .link-tab-chip-failed.active {
+      background: rgba(244, 63, 94, 0.18);
+      color: #FB7185;
+      border-color: #F43F5E;
+    }
+  </style>
 {% endblock %}
 
-{% block search %}
-  {% include "admin/app_dashboard/includes/date_range_search.html" %}
+{% block content %}
+<div class="dd-root-wrapper" style="margin-bottom: 10px;">
+  
+  <!-- =========================================================================
+       1. TOP TOOLBAR & CONTROLS (TINH GỌN & HIỆN ĐẠI)
+       ========================================================================= -->
+  <div class="dd-top-bar" style="padding: 10px 16px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; background: #111A2E; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px;">
+    <!-- Left Title & Badges -->
+    <div style="display: flex; align-items: center; gap: 10px;">
+      <div style="width: 32px; height: 32px; border-radius: 8px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.3); display: flex; align-items: center; justify-content: center; color: #38BDF8;">
+        <svg style="width: 16px; height: 16px;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+        </svg>
+      </div>
+      
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <h1 style="font-size: 15px; font-weight: 800; color: #FFFFFF; margin: 0; white-space: nowrap;">Kho Liên Kết Việc Làm</h1>
+        
+        <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); color: #34D399; font-size: 10px; font-weight: 800;">
+          <span style="width: 5px; height: 5px; border-radius: 50%; background-color: #34D399;"></span>
+          INGESTION HUB
+        </span>
+      </div>
+    </div>
+
+    <!-- Right Actions Group -->
+    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+      <button onclick="triggerExtractAllPending()" class="dd-btn-sky" style="padding: 6px 12px; font-size: 12px; height: 32px;" title="Kích hoạt bóc tách tất cả link đang pending">
+        <svg style="width: 13px; height: 13px;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+        </svg>
+        <span>⚡ Extract All Pending ({{ pending_links }})</span>
+      </button>
+
+      {% if failed_links > 0 %}
+      <button onclick="triggerRequeueAll()" class="dd-btn-amber" style="padding: 6px 12px; font-size: 12px; height: 32px;" title="Re-queue toàn bộ link lỗi về pending">
+        <span>🔄 Re-queue {{ failed_links }} Lỗi</span>
+      </button>
+      {% endif %}
+
+      <button onclick="triggerAutoFix()" class="dd-btn-rose" style="padding: 6px 12px; font-size: 12px; height: 32px;" title="Tự động sửa lỗi cluster">
+        <span>🛠️ Auto-Fix</span>
+      </button>
+
+      <button onclick="window.location.reload()" class="dd-btn-ghost" style="padding: 6px 10px; font-size: 12px; height: 32px;" title="Làm mới">
+        <svg style="width: 13px; height: 13px;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+        </svg>
+      </button>
+
+      <a href="/admin/" class="dd-btn-ghost" style="padding: 6px 12px; font-size: 12px; height: 32px; text-decoration: none;">
+        <span>← Dashboard</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" style="position: fixed; bottom: 24px; right: 24px; z-index: 999999; display: flex; flex-direction: column; gap: 8px;"></div>
+
+  <!-- =========================================================================
+       2. TOP 5 TELEMETRY KPI STRIP
+       ========================================================================= -->
+  <div class="link-kpi-grid">
+    <div class="link-kpi-card">
+      <div class="link-kpi-title">
+        <span>Tổng Links Thu Thập</span>
+        <span style="color: #38BDF8;">Total</span>
+      </div>
+      <div class="link-kpi-num">{{ total_links|default:0 }}</div>
+      <div class="link-kpi-sub">URL đã quét từ 5 sàn</div>
+    </div>
+
+    <div class="link-kpi-card">
+      <div class="link-kpi-title">
+        <span>Đã Bóc Tách OK</span>
+        <span style="color: #34D399;">Success</span>
+      </div>
+      <div class="link-kpi-num" style="color: #34D399;">{{ success_links|default:0 }}</div>
+      <div class="link-kpi-sub">Bóc tách JD thành công</div>
+    </div>
+
+    <div class="link-kpi-card" style="{% if pending_links > 0 %}border-color: rgba(245,158,11,0.4); background: rgba(245,158,11,0.06);{% endif %}">
+      <div class="link-kpi-title">
+        <span>Đang Chờ Bóc Tách</span>
+        <span style="color: #FBBF24;">Pending</span>
+      </div>
+      <div class="link-kpi-num" style="color: #FBBF24;">{{ pending_links|default:0 }}</div>
+      <div class="link-kpi-sub">Sẵn sàng đưa vào Extractor</div>
+    </div>
+
+    <div class="link-kpi-card" style="{% if failed_links > 0 %}border-color: rgba(244,63,94,0.4); background: rgba(244,63,94,0.06);{% endif %}">
+      <div class="link-kpi-title">
+        <span>Links Thất Bại</span>
+        <span style="color: #FB7185;">Failed</span>
+      </div>
+      <div class="link-kpi-num" style="color: {% if failed_links > 0 %}#FB7185{% else %}#94A3B8{% endif %};">
+        {{ failed_links|default:0 }}
+      </div>
+      <div class="link-kpi-sub">Cần re-queue cào lại</div>
+    </div>
+
+    <div class="link-kpi-card">
+      <div class="link-kpi-title">
+        <span>Đang Xử Lý Live</span>
+        <span style="color: #38BDF8;">Running</span>
+      </div>
+      <div class="link-kpi-num" style="color: #38BDF8;">{{ processing_links|default:0 }}</div>
+      <div class="link-kpi-sub">Tiến trình extractor lock</div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       3. SEGMENTED QUICK FILTER TABS
+       ========================================================================= -->
+  <div class="link-quick-tabs">
+    <a href="?" class="link-tab-chip {% if not request.GET.status__exact and not request.GET.domain__exact %}active{% endif %}">
+      <span>Tất Cả Links</span>
+    </a>
+    <a href="?status__exact=PENDING" class="link-tab-chip link-tab-chip-pending {% if request.GET.status__exact == 'PENDING' %}active{% endif %}">
+      <span>⏳ Chờ Bóc Tách</span>
+      {% if pending_links > 0 %}<span style="padding: 1px 6px; border-radius: 10px; background: #F59E0B; color: #FFF; font-size: 10px;">{{ pending_links }}</span>{% endif %}
+    </a>
+    <a href="?status__exact=FAILED" class="link-tab-chip link-tab-chip-failed {% if request.GET.status__exact == 'FAILED' %}active{% endif %}">
+      <span>🔥 Thất Bại (FAILED)</span>
+      {% if failed_links > 0 %}<span style="padding: 1px 6px; border-radius: 10px; background: #F43F5E; color: #FFF; font-size: 10px;">{{ failed_links }}</span>{% endif %}
+    </a>
+    <a href="?status__exact=SUCCESS" class="link-tab-chip {% if request.GET.status__exact == 'SUCCESS' %}active{% endif %}">
+      <span>✅ Thành Công (SUCCESS)</span>
+    </a>
+
+    <span style="color: rgba(255,255,255,0.2); margin: 0 4px;">|</span>
+
+    <a href="?domain__exact=topcv" class="link-tab-chip {% if request.GET.domain__exact == 'topcv' %}active{% endif %}">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #10B981;"></span> TopCV
+    </a>
+    <a href="?domain__exact=vnworks" class="link-tab-chip {% if request.GET.domain__exact == 'vnworks' %}active{% endif %}">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #0284C7;"></span> VietnamWorks
+    </a>
+    <a href="?domain__exact=itviec" class="link-tab-chip {% if request.GET.domain__exact == 'itviec' %}active{% endif %}">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #EF4444;"></span> ITviec
+    </a>
+    <a href="?domain__exact=topdev" class="link-tab-chip {% if request.GET.domain__exact == 'topdev' %}active{% endif %}">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #F59E0B;"></span> TopDev
+    </a>
+    <a href="?domain__exact=linkedin" class="link-tab-chip {% if request.GET.domain__exact == 'linkedin' %}active{% endif %}">
+      <span style="width: 6px; height: 6px; border-radius: 50%; background: #3B82F6;"></span> LinkedIn
+    </a>
+  </div>
+
+</div>
+
+<!-- Render Original ChangeList Content (Search + Table + Pagination) -->
+{{ block.super }}
+
+<!-- Scripts for 1-Click Link Operations -->
+<script>
+  function triggerExtractAllPending() {
+    showLinkToast('Đang kích hoạt bóc tách toàn bộ link PENDING...', 'success');
+    fetch('/api/crawler/trigger/extract/', { method: 'POST' })
+      .then(res => res.json())
+      .then(data => {
+        if (data.success) {
+          showLinkToast(data.message, 'success');
+          setTimeout(() => window.location.reload(), 1500);
+        } else {
+          showLinkToast(data.error, 'error');
+        }
+      })
+      .catch(err => showLinkToast(err.message, 'error'));
+  }
+
+  function triggerRequeueAll() {
+    showLinkToast('Đang re-queue toàn bộ link FAILED...', 'success');
+    fetch('/api/crawler/requeue/', { method: 'POST' })
+      .then(res => res.json())
+      .then(data => {
+        if (data.success) {
+          showLinkToast(data.message, 'success');
+          setTimeout(() => window.location.reload(), 1500);
+        } else {
+          showLinkToast(data.error, 'error');
+        }
+      })
+      .catch(err => showLinkToast(err.message, 'error'));
+  }
+
+  function triggerAutoFix() {
+    showLinkToast('Đang quét và tối ưu cluster...', 'success');
+    fetch('/api/crawler/autofix/', { method: 'POST' })
+      .then(res => res.json())
+      .then(data => {
+        if (data.success) {
+          showLinkToast(data.message, 'success');
+          setTimeout(() => window.location.reload(), 1500);
+        } else {
+          showLinkToast(data.error, 'error');
+        }
+      })
+      .catch(err => showLinkToast(err.message, 'error'));
+  }
+
+  function requeueLink(linkId) {
+    showLinkToast(`Đang chuyển link #${linkId} về PENDING...`, 'success');
+    fetch(`/api/crawler/requeue-link/${linkId}/`, { method: 'POST' })
+      .then(res => res.json())
+      .then(data => {
+        if (data.success) {
+          showLinkToast(data.message, 'success');
+          setTimeout(() => window.location.reload(), 1000);
+        } else {
+          showLinkToast(data.error, 'error');
+        }
+      })
+      .catch(err => showLinkToast(err.message, 'error'));
+  }
+
+  function triggerManualExtractDomain(domain) {
+    showLinkToast(`Đang kích hoạt bóc tách cho sàn ${domain}...`, 'success');
+    const formData = new FormData();
+    formData.append('domain', domain);
+    fetch('/api/crawler/trigger/extract/', { method: 'POST', body: formData })
+      .then(res => res.json())
+      .then(data => {
+        if (data.success) {
+          showLinkToast(data.message, 'success');
+          setTimeout(() => window.location.reload(), 1500);
+        } else {
+          showLinkToast(data.error, 'error');
+        }
+      })
+      .catch(err => showLinkToast(err.message, 'error'));
+  }
+
+  function showLinkToast(message, type = 'success') {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+    const toast = document.createElement('div');
+    toast.style.cssText = `padding: 12px 18px; border-radius: 8px; font-size: 13px; font-weight: 700; color: #ffffff; box-shadow: 0 8px 24px rgba(0,0,0,0.5); display: flex; align-items: center; gap: 10px; transition: all 0.3s ease; background: ${type === 'success' ? '#059669' : '#DC2626'}; border: 1px solid rgba(255,255,255,0.2);`;
+    toast.innerHTML = `<span>${type === 'success' ? '✓' : '⚠️'}</span><span>${message}</span>`;
+    container.appendChild(toast);
+    setTimeout(() => {
+      toast.style.opacity = '0';
+      toast.style.transform = 'translateY(10px)';
+      setTimeout(() => toast.remove(), 300);
+    }, 4000);
+  }
+</script>
 {% endblock %}

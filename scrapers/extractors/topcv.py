@@ -1,314 +1,194 @@
+import json
 import logging
-from uuid import uuid4
+import re
 from typing import Any, Dict
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
-
+import asyncio
+from asgiref.sync import sync_to_async
 from bs4 import BeautifulSoup
-from crawlee.crawlers import PlaywrightCrawlingContext
 from curl_cffi import requests as curl_requests
+from crawlee.crawlers import PlaywrightCrawlingContext
+from django.utils import timezone
 
-from app_dashboard.models import JobLink
+from app_dashboard.models import JobLink, JobDetail
 from scrapers.config.selector_loader import load_domain_selectors
 from .base import BaseExtractor
 
 logger = logging.getLogger(__name__)
 
 
-def _mask_proxy_url(proxy_url) -> str:
-    if not proxy_url:
-        return 'none'
-
-    raw_url = str(proxy_url)
-    try:
-        parts = urlsplit(raw_url)
-    except Exception:
-        return '<configured>'
-
-    if not parts.netloc:
-        return raw_url
-
-    host = parts.hostname or ''
-    port = f':{parts.port}' if parts.port else ''
-    if parts.username or parts.password:
-        netloc = f'***:***@{host}{port}'
-    else:
-        netloc = parts.netloc
-
-    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+def clean_topcv_description(text: str) -> str:
+    if not text:
+        return ""
+    cleaned = re.sub(
+        r"\s*(Xem đầy đủ mô tả công việc|Việc làm liên quan|Báo cáo tin tuyển dụng:)[\s\S]*$",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    ).strip()
+    return cleaned[:4000]
 
 
 class TopCVExtractor(BaseExtractor):
     def __init__(self, max_requests_per_crawl: int = 50, domain_config=None):
         super().__init__(domain='topcv', max_requests_per_crawl=max_requests_per_crawl, domain_config=domain_config)
-        extractor_config = self._load_selector_config()
-        self.bs_selectors = extractor_config.get('bs', {}) if isinstance(extractor_config.get('bs'), dict) else {}
-        self.playwright_selectors = (
-            extractor_config.get('playwright', {}) if isinstance(extractor_config.get('playwright'), dict) else {}
-        )
+        self.selectors = self._load_selectors()
 
-        if not self.bs_selectors and not self.playwright_selectors:
-            self.playwright_selectors = extractor_config
-
-        self.selectors = self.playwright_selectors
-
-    def _load_selector_config(self) -> dict:
+    def _load_selectors(self) -> dict:
         return load_domain_selectors('topcv').get('extractor', {})
 
-    def build_request_url(self, link: JobLink) -> str:
-        parts = urlsplit(link.url)
-        query = dict(parse_qsl(parts.query, keep_blank_values=True))
-        query['u_sr_id'] = uuid4().hex
-        return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+    def _extract_from_soup(self, soup: BeautifulSoup) -> Dict[str, Any] | None:
+        for el in soup.find_all(['footer', 'header', 'nav', 'script', 'style', 'aside']):
+            el.decompose()
+        for el in soup.find_all(class_=re.compile(r'related-jobs|box-related|job-related|box-similar|report-job|box-suggest|banner|modal')):
+            el.decompose()
+        for el in soup.find_all(id=re.compile(r'related|similar|report')):
+            el.decompose()
 
-    def _is_brand_url(self, url: str) -> bool:
-        return '/brand/' in urlsplit(url).path
+        h1 = soup.find('h1')
+        title = h1.get_text(strip=True) if h1 else ''
+        if not title or 'Tìm việc' in title or 'Just a moment' in title or 'www.topcv.vn' in title:
+            return None
 
-    def _selector_candidates(self, selector_config: dict[str, Any], url: str) -> list[dict[str, Any]]:
-        if not selector_config:
-            return []
+        company_name = ''
+        comp_el = soup.find('a', class_=re.compile(r'company-name|company')) or soup.find(class_=re.compile(r'company-name'))
+        if comp_el:
+            company_name = comp_el.get_text(strip=True)
 
-        has_typed_groups = any(name in selector_config for name in ('default', 'brand'))
-        if not has_typed_groups:
-            return [selector_config]
+        desc_el = soup.find(class_=re.compile(r'job-description|job-data|job-detail__body'))
+        raw_text = desc_el.get_text('\n', strip=True) if desc_el else soup.get_text('\n', strip=True)
+        description = clean_topcv_description(raw_text)
 
-        group_name = 'brand' if self._is_brand_url(url) else 'default'
-        candidates = self._normalize_selector_candidates(selector_config.get(group_name))
-        if candidates:
-            return candidates
+        salary = 'Thoả thuận'
+        sal_el = soup.find(class_=re.compile(r'salary|job-detail__info--salary'))
+        if sal_el:
+            salary = sal_el.get_text(strip=True)
 
-        return self._normalize_selector_candidates(selector_config.get('default'))
+        location = ''
+        loc_el = soup.find(class_=re.compile(r'location|job-detail__info--location|address'))
+        if loc_el:
+            location = loc_el.get_text(strip=True)
 
-    def _normalize_selector_candidates(self, selector_group: Any) -> list[dict[str, Any]]:
-        if isinstance(selector_group, dict):
-            return [selector_group]
-        if isinstance(selector_group, list):
-            return [item for item in selector_group if isinstance(item, dict)]
-        return []
+        return {
+            'title': title,
+            'company_name': company_name,
+            'salary': salary,
+            'location': location,
+            'description': description,
+        }
 
-    def _selector_group(self, selector_config: dict[str, Any], url: str) -> dict[str, Any]:
-        candidates = self._selector_candidates(selector_config, url)
-        return candidates[0] if candidates else {}
+    @sync_to_async
+    def mark_job_expired(self, link_id: int) -> None:
+        try:
+            JobLink.objects.filter(id=link_id).update(status='EXPIRED')
+            logger.info(f"[TopCV] Marked link #{link_id} as EXPIRED")
+        except Exception as e:
+            logger.error(f"Error marking link #{link_id} as EXPIRED: {e}")
 
-    def _selector_list(self, selector: Any) -> list[str]:
-        if not selector:
-            return []
-        if isinstance(selector, list):
-            return [item for item in selector if item]
-        return [selector]
-
-    async def _extract_text(self, page, selector: Any) -> str:
-        if not selector:
-            return ''
-        for item in self._selector_list(selector):
-            try:
-                loc = page.locator(item)
-                if await loc.count() > 0:
-                    text = await loc.first.inner_text()
-                    return text.strip()
-            except Exception as e:
-                logger.debug(f'Error extracting text with Playwright selector {item}: {e}')
-        return ''
-
-    async def _extract_href(self, page, selector: Any) -> str:
-        if not selector:
-            return ''
-        for item in self._selector_list(selector):
-            try:
-                loc = page.locator(item)
-                if await loc.count() > 0:
-                    href = await loc.first.get_attribute('href')
-                    if href:
-                        return urljoin(page.url, href)
-            except Exception as e:
-                logger.debug(f'Error extracting href with Playwright selector {item}: {e}')
-        return ''
-
-    async def _extract_multi_text(self, page, selector: Any, separator: str = ', ') -> str:
-        if not selector:
-            return ''
-        texts = []
-        for item in self._selector_list(selector):
-            try:
-                loc = page.locator(item)
-                count = await loc.count()
-                for index in range(count):
-                    text = await loc.nth(index).inner_text()
-                    if text.strip():
-                        texts.append(text.strip())
-            except Exception as e:
-                logger.debug(f'Error extracting multi text with Playwright selector {item}: {e}')
-        return separator.join(texts)
-
-    def _extract_text_from_soup(self, soup: BeautifulSoup, selector: Any) -> str:
-        if not selector:
-            return ''
-        for item in self._selector_list(selector):
-            try:
-                element = soup.select_one(item)
-            except Exception as e:
-                logger.debug(f'Error selecting raw HTML text with selector {item}: {e}')
-                continue
-            if element:
-                text = element.get_text(' ', strip=True)
-                if text:
-                    return text
-        return ''
-
-    def _extract_href_from_soup(self, soup: BeautifulSoup, selector: Any, base_url: str) -> str:
-        if not selector:
-            return ''
-        for item in self._selector_list(selector):
-            try:
-                element = soup.select_one(item)
-            except Exception as e:
-                logger.debug(f'Error selecting raw HTML href with selector {item}: {e}')
-                continue
-            if element and element.get('href'):
-                return urljoin(base_url, str(element.get('href')))
-        return ''
-
-    def _extract_multi_text_from_soup(self, soup: BeautifulSoup, selector: Any, separator: str = ', ') -> str:
-        if not selector:
-            return ''
-        texts = []
-        for item in self._selector_list(selector):
-            try:
-                elements = soup.select(item)
-            except Exception as e:
-                logger.debug(f'Error selecting raw HTML multi text with selector {item}: {e}')
-                continue
-            for element in elements:
-                text = element.get_text(' ', strip=True)
-                if text:
-                    texts.append(text)
-        return separator.join(texts)
-
-    async def try_process_raw_html(self, context: PlaywrightCrawlingContext) -> bool:
-        link_id = context.request.user_data.get('link_id')
-        if not link_id or not self.bs_selectors:
-            return False
-
-        selector_candidates = self._selector_candidates(self.bs_selectors, context.request.url)
-        if not selector_candidates:
-            logger.warning('Missing TopCV raw HTML title selector; falling back to Playwright.')
-            return False
-
-        proxy_info = getattr(context, 'proxy_info', None)
-        proxy_url = str(proxy_info.url) if proxy_info and getattr(proxy_info, 'url', None) else None
+    async def extract_fast_path(self, link) -> bool:
+        proxy_url = await self.get_domain_proxy_url()
         request_kwargs = {
-            'impersonate': 'chrome',
+            'impersonate': 'chrome120',
             'timeout': 15,
-            'http_version': 'v2',
+            'headers': {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            }
         }
         if proxy_url:
             request_kwargs['proxy'] = proxy_url
 
-        async with curl_requests.AsyncSession() as session:
-            response = await session.get(context.request.url, **request_kwargs)
+        try:
+            async with curl_requests.AsyncSession() as session:
+                response = await session.get(link.url, **request_kwargs)
+            if response.status_code == 200:
+                if response.url.rstrip("/") == "https://www.topcv.vn/viec-lam" or "Tìm việc làm nhanh" in response.text:
+                    await self.mark_job_expired(link.id)
+                    return True
 
-        content_type = response.headers.get('content-type', '')
-        final_url = str(getattr(response, 'url', '') or context.request.url)
-        logger.info(
-            'TopCV curl_cffi raw HTML response status=%s final_url=%s proxy=%s content_type=%s.',
-            response.status_code,
-            final_url,
-            _mask_proxy_url(proxy_url),
-            content_type or 'unknown',
-        )
+                soup = BeautifulSoup(response.text, 'html.parser')
+                data = self._extract_from_soup(soup)
+                if data and data.get('title'):
+                    await self.save_job_detail(link.id, data, is_success=True)
+                    logger.info(f"[TopCV Fast Path] Extracted: {data['title']} @ {data['company_name']}")
+                    return True
+        except Exception as e:
+            logger.warning(f"[TopCV Fast Path] Error on {link.url}: {e}")
+        return False
 
-        if response.status_code < 200 or response.status_code >= 300:
-            logger.info(f'TopCV curl_cffi raw HTML request returned status={response.status_code}; falling back to Playwright.')
-            return False
-        if content_type and 'text/html' not in content_type.lower():
-            logger.info(f'TopCV curl_cffi raw HTML request returned content-type={content_type}; falling back to Playwright.')
-            return False
+    async def extract(self, batch_size: int = 10) -> int:
+        from app_dashboard.models import TargetDomain
 
-        html = response.text
-        soup = BeautifulSoup(html, 'lxml')
-        selectors = {}
-        title = ''
-        for candidate in selector_candidates:
-            candidate_title = self._extract_text_from_soup(soup, candidate.get('title', ''))
-            if candidate_title:
-                selectors = candidate
-                title = candidate_title
-                break
+        domain_obj = await sync_to_async(TargetDomain.objects.filter(name='topcv').first)()
+        if not domain_obj or not domain_obj.is_active or not domain_obj.is_extract_enabled:
+            logger.warning("TopCV is inactive or disabled. Stopping.")
+            return 0
 
-        if not title:
-            logger.info(f'TopCV raw HTML title not found for {context.request.url}; falling back to Playwright.')
-            return False
+        links = await self.fetch_pending_links(batch_size=batch_size)
+        if not links:
+            logger.info("[topcv] No eligible links to process.")
+            return 0
 
-        data: Dict[str, Any] = {
-            'title': title,
-            'company_name': self._extract_text_from_soup(soup, selectors.get('company_name', '')),
-            'company_url': self._extract_href_from_soup(soup, selectors.get('company_url', ''), final_url),
-            'contract_type': self._extract_text_from_soup(soup, selectors.get('contract_type', '')),
-            'deadline': self._extract_text_from_soup(soup, selectors.get('deadline', '')),
-            'description': self._extract_text_from_soup(soup, selectors.get('description', '')),
-            'experience_level': self._extract_text_from_soup(soup, selectors.get('experience_level', '')),
-            'location': self._extract_text_from_soup(soup, selectors.get('location', '')),
-            'posted_time': self._extract_text_from_soup(soup, selectors.get('posted_time', '')),
-            'salary': self._extract_text_from_soup(soup, selectors.get('salary', '')),
-            'sector': self._extract_multi_text_from_soup(soup, selectors.get('sector', '')),
-        }
+        logger.info(f"Fetched {len(links)} links for TopCV extraction.")
 
-        await self.save_job_detail(link_id, data, is_success=True)
-        logger.info(f'TopCV raw HTML extraction succeeded: {context.request.url}')
-        return True
+        # --- Phase 1: Fast Path attempt ---
+        remaining_links = []
+        fast_success_count = 0
 
-    async def process_page(self, context: PlaywrightCrawlingContext) -> None:
-        page = context.page
-        request = context.request
-        link_id = request.user_data.get('link_id')
+        for link in links:
+            try:
+                success = await self.extract_fast_path(link)
+                if success:
+                    fast_success_count += 1
+                    continue
+            except Exception as e:
+                logger.warning(f"[topcv] Fast path error for {link.url}: {e}")
+            remaining_links.append(link)
 
-        if not link_id:
-            logger.error('Missing link_id in request. Skipping.')
-            return
+        if not remaining_links:
+            logger.info(f"[topcv] All {len(links)} links processed via Fast Path ({fast_success_count} succeeded).")
+            return fast_success_count
 
-        logger.info(f'Extracting TopCV data with Playwright fallback: {request.url}')
+        # --- Phase 2: CloakBrowser Stealth Fallback ---
+        logger.info(f"[topcv] Processing {len(remaining_links)} links via CloakBrowser stealth engine...")
+        import cloakbrowser
 
         try:
-            selector_candidates = self._selector_candidates(self.playwright_selectors, request.url)
-            if not selector_candidates:
-                logger.error('Missing TopCV Playwright title selector.')
-                await self.save_job_detail(link_id, {}, is_success=False)
-                return
-
-            selectors = {}
-            title = ''
-            for candidate in selector_candidates:
-                title_sel = candidate.get('title', '')
-                if not title_sel:
-                    continue
+            browser = await cloakbrowser.launch_async(headless=True)
+            for link in remaining_links:
+                page = await browser.new_page()
                 try:
-                    await page.wait_for_selector(title_sel, timeout=10000)
-                    title = await self._extract_text(page, title_sel)
-                    if title:
-                        selectors = candidate
-                        break
-                except Exception as e:
-                    logger.debug(f'TopCV Playwright title selector failed: {title_sel}: {e}')
+                    await page.goto(link.url, wait_until="domcontentloaded", timeout=25000)
+                    await asyncio.sleep(2)
 
-            if not title:
-                logger.error('TopCV Playwright fallback did not find a title.')
-                await self.save_job_detail(link_id, {}, is_success=False)
-                return
+                    current_url = page.url.rstrip("/")
+                    final_title = await page.title()
 
-            data: Dict[str, Any] = {
-                'title': title,
-                'company_name': await self._extract_text(page, selectors.get('company_name', '')),
-                'company_url': await self._extract_href(page, selectors.get('company_url', '')),
-                'contract_type': await self._extract_text(page, selectors.get('contract_type', '')),
-                'deadline': await self._extract_text(page, selectors.get('deadline', '')),
-                'description': await self._extract_text(page, selectors.get('description', '')),
-                'experience_level': await self._extract_text(page, selectors.get('experience_level', '')),
-                'location': await self._extract_text(page, selectors.get('location', '')),
-                'posted_time': await self._extract_text(page, selectors.get('posted_time', '')),
-                'salary': await self._extract_text(page, selectors.get('salary', '')),
-                'sector': await self._extract_multi_text(page, selectors.get('sector', '')),
-            }
+                    if current_url == "https://www.topcv.vn/viec-lam" or "Tìm việc làm nhanh" in final_title or (not current_url.endswith(".html") and not current_url.endswith(".htm")):
+                        await self.mark_job_expired(link.id)
+                        continue
 
-            await self.save_job_detail(link_id, data, is_success=True)
-        except Exception as e:
-            logger.error(f'Error extracting TopCV data from {request.url}: {e}')
-            await self.save_job_detail(link_id, {}, is_success=False)
+                    content = await page.content()
+                    soup = BeautifulSoup(content, 'html.parser')
+                    data = self._extract_from_soup(soup)
+
+                    if data and data.get('title'):
+                        await self.save_job_detail(link.id, data, is_success=True)
+                        logger.info(f"[TopCV CloakBrowser] Extracted: {data['title']}")
+                    else:
+                        await self.save_job_detail(link.id, {}, is_success=False)
+                        logger.warning(f"[TopCV CloakBrowser] Failed to extract #{link.id} (Title: '{final_title[:40]}')")
+                except Exception as link_err:
+                    logger.error(f"[TopCV CloakBrowser] Error on link #{link.id}: {link_err}")
+                    await self.save_job_detail(link.id, {}, is_success=False)
+                finally:
+                    await page.close()
+            await browser.close()
+        except Exception as browser_err:
+            logger.error(f"[TopCV CloakBrowser] Browser session error: {browser_err}")
+            link_ids = [l.id for l in remaining_links]
+            await sync_to_async(JobLink.objects.filter(id__in=link_ids, status='PROCESSING').update)(status='FAILED')
+
+        return len(links)
+
+    async def process_page(self, context: PlaywrightCrawlingContext) -> None:
+        pass

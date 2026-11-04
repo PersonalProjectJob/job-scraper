@@ -1,4 +1,4 @@
-﻿import os
+import os
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -26,7 +26,7 @@ DJANGO_ENV = os.getenv('DJANGO_ENV', 'DEV').strip().upper()
 IS_PROD = DJANGO_ENV == 'PROD'
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', 'django-insecure-test-key-for-dev')
+SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', '')
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env_bool('DJANGO_DEBUG', not IS_PROD)
@@ -49,6 +49,72 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'app_dashboard.apps.AppDashboardConfig',
 ]
+
+UNFOLD = {
+    "SITE_TITLE": "Job360 Crawler Command Center",
+    "SITE_HEADER": "Job360 Crawler Hub",
+    "SITE_URL": "/admin/",
+    "DASHBOARD_CALLBACK": "app_dashboard.views.dashboard_callback",
+    "STYLES": [
+        lambda request: "/static/app_dashboard/css/crawler_design_system.css",
+    ],
+    "SIDEBAR": {
+        "show_search": True,
+        "show_all_applications": False,
+        "navigation": [
+            {
+                "title": "Trung Tâm Điều Hành",
+                "items": [
+                    {
+                        "title": "Trung Tâm Điều Hành",
+                        "icon": "dashboard",
+                        "link": "/admin/",
+                    },
+                ],
+            },
+            {
+                "title": "Cấu Hình Thu Thập",
+                "items": [
+                    {
+                        "title": "Sàn Tuyển Dụng",
+                        "icon": "language",
+                        "link": "/admin/app_dashboard/targetdomain/",
+                    },
+                    {
+                        "title": "Quản Lý Proxy Pool",
+                        "icon": "wifi",
+                        "link": "/admin/app_dashboard/proxyconfig/",
+                    },
+                    {
+                        "title": "Từ Khóa Tìm Kiếm",
+                        "icon": "search",
+                        "link": "/admin/app_dashboard/keyword/",
+                    },
+                ],
+            },
+            {
+                "title": "Dữ Liệu Thu Thập",
+                "items": [
+                    {
+                        "title": "Chi Tiết Việc Làm",
+                        "icon": "work",
+                        "link": "/admin/app_dashboard/jobdetail/",
+                    },
+                    {
+                        "title": "Liên Kết Đã Quét",
+                        "icon": "link",
+                        "link": "/admin/app_dashboard/joblink/",
+                    },
+                    {
+                        "title": "Nhật Ký Chạy (Logs)",
+                        "icon": "history",
+                        "link": "/admin/app_dashboard/domainrunlog/",
+                    },
+                ],
+            },
+        ],
+    },
+}
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
@@ -155,7 +221,6 @@ if IS_PROD:
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# Log SQL to console for debugging.
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,

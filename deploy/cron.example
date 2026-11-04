@@ -1,0 +1,5 @@
+# Example for a scheduler host whose cron timezone is Europe/Berlin, as on the VPS.
+# Replace checkout path first. Its ignored .env must configure runtime credentials.
+# Do not install while the equivalent VPS schedules are still enabled.
+0 8 * * * cd /absolute/path/to/job-scraper && docker compose exec -T web python /app/scripts/vps_aggregate_market.py
+*/30 * * * * cd /absolute/path/to/job-scraper && docker compose exec -T web python /app/scripts/auto_vectorize_jobs.py

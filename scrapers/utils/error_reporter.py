@@ -29,6 +29,7 @@ DOMAIN_LABELS = {
     'vnworks': 'VietnamWorks',
     'itviec': 'ITviec',
     'topdev': 'TopDev',
+    'saramin': 'Saramin Vietnam',
 }
 
 

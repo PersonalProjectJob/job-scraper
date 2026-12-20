@@ -433,6 +433,24 @@ class BaseExtractor(abc.ABC):
         if count:
             logger.warning("Marked %d unfinished links as FAILED after interrupted %s batch.", count, self.domain)
 
+    def _persist_detail(self, link: JobLink, data: Dict[str, Any]) -> None:
+        JobDetail.objects.update_or_create(
+            job_url=link.url,
+            defaults={
+                'title': (data.get('title') or '')[:500],
+                'company_name': (data.get('company_name') or '')[:250],
+                'company_url': (data.get('company_url') or '')[:1000],
+                'contract_type': (data.get('contract_type') or '')[:100],
+                'deadline': (data.get('deadline') or '')[:100],
+                'description': data.get('description', ''),
+                'experience_level': (data.get('experience_level') or '')[:100],
+                'location': (data.get('location') or '')[:250],
+                'posted_time': (data.get('posted_time') or '')[:100],
+                'salary': (data.get('salary') or '')[:250],
+                'sector': (data.get('sector') or '')[:250],
+            },
+        )
+
     @sync_to_async
     def save_job_detail(self, link_id: int, data: Dict[str, Any], is_success: bool = True) -> None:
         try:
@@ -441,22 +459,7 @@ class BaseExtractor(abc.ABC):
                 if link is None:
                     return
                 if is_success:
-                    JobDetail.objects.update_or_create(
-                        job_url=link.url,
-                        defaults={
-                            'title': (data.get('title') or '')[:500],
-                            'company_name': (data.get('company_name') or '')[:250],
-                            'company_url': (data.get('company_url') or '')[:1000],
-                            'contract_type': (data.get('contract_type') or '')[:100],
-                            'deadline': (data.get('deadline') or '')[:100],
-                            'description': data.get('description', ''),
-                            'experience_level': (data.get('experience_level') or '')[:100],
-                            'location': (data.get('location') or '')[:250],
-                            'posted_time': (data.get('posted_time') or '')[:100],
-                            'salary': (data.get('salary') or '')[:250],
-                            'sector': (data.get('sector') or '')[:250],
-                        },
-                    )
+                    self._persist_detail(link, data)
                     link.status = 'SUCCESS'
                     JobLinkError.objects.filter(job_link=link).delete()
                     if self._rate_limit_probe:

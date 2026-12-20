@@ -272,7 +272,9 @@
               <td style="font-family: monospace; color: #94A3B8;">{% if log.finished_at %}{{ log.finished_at|date:"H:i:s d/m" }}{% else %}Chưa kết thúc{% endif %}</td>
               <td style="font-weight: 700; color: #FFFFFF;">{{ log.items_count }}</td>
               <td style="max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                {% if log.error_message %}
+                {% if log.status == 'SUCCESS' and log.error_message %}
+                <span>{{ log.error_message }}</span>
+                {% elif log.error_message %}
                 <span style="color: #FB7185; cursor: pointer;" onclick="alert('Lỗi: {{ log.error_message|escapejs }}')">⚠️ {{ log.error_message }}</span>
                 {% else %}
                 {% if log.status == 'SUCCESS' %}✓{% else %}—{% endif %}

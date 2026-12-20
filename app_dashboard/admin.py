@@ -213,6 +213,7 @@ class DomainRunLogAdmin(DateRangeFilterAdmin):
             'vnworks': ('#0284C7', 'VietnamWorks', 'rgba(2, 132, 199, 0.15)'),
             'itviec': ('#EF4444', 'ITviec', 'rgba(239, 68, 68, 0.15)'),
             'topdev': ('#F59E0B', 'TopDev', 'rgba(245, 158, 11, 0.15)'),
+            'saramin': ('#6366F1', 'Saramin Vietnam', 'rgba(99, 102, 241, 0.15)'),
             'linkedin': ('#3B82F6', 'LinkedIn', 'rgba(59, 130, 246, 0.15)'),
         }
         color, name, bg = colors.get(obj.domain.lower(), ('#94A3B8', obj.domain.upper(), 'rgba(148, 163, 184, 0.15)'))
@@ -289,6 +290,8 @@ class DomainRunLogAdmin(DateRangeFilterAdmin):
 
     @admin.display(description='Chi Tiết Lỗi & Tracking')
     def display_error_tracker(self, obj):
+        if obj.status == 'SUCCESS' and obj.error_message:
+            return obj.error_message
         if obj.status == 'FAILED' or obj.error_message:
             short_err = (obj.error_message or 'Lỗi không xác định')[:45] + ('...' if len(obj.error_message or '') > 45 else '')
             return format_html(
@@ -366,6 +369,7 @@ class JobLinkAdmin(DateRangeFilterAdmin):
             'vnworks': ('#0284C7', 'VietnamWorks', 'rgba(2, 132, 199, 0.15)'),
             'itviec': ('#EF4444', 'ITviec', 'rgba(239, 68, 68, 0.15)'),
             'topdev': ('#F59E0B', 'TopDev', 'rgba(245, 158, 11, 0.15)'),
+            'saramin': ('#6366F1', 'Saramin Vietnam', 'rgba(99, 102, 241, 0.15)'),
             'linkedin': ('#3B82F6', 'LinkedIn', 'rgba(59, 130, 246, 0.15)'),
         }
         color, name, bg = colors.get(obj.domain.lower(), ('#94A3B8', obj.domain.upper(), 'rgba(148, 163, 184, 0.15)'))

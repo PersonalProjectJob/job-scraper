@@ -138,7 +138,7 @@ def cleanup_daily_storage(base_storage_dir: str, current_run_date: str, retentio
 def main():
     parser = argparse.ArgumentParser(description="Multi-domain crawler cluster runner")
     parser.add_argument('--mode', choices=['harvest', 'extract'], required=True, help="Chế độ chạy: harvest (tìm link) hoặc extract (bóc tách chi tiết)")
-    parser.add_argument('--domain', help="Chạy đơn lẻ một domain (ví dụ: topcv, itviec, vnworks, topdev, linkedin)")
+    parser.add_argument('--domain', help="Chạy đơn lẻ một domain (ví dụ: topcv, itviec, vnworks, topdev, saramin, linkedin)")
     parser.add_argument('--daemon', action='store_true', default=True, help="Chạy chế độ daemon liên tục theo chu kỳ thay vì chạy một lần")
     parser.add_argument('--once', dest='daemon', action='store_false', help="Chạy đúng một chu kỳ rồi thoát")
     parser.add_argument('--force', action='store_true', default=False, help="Bỏ qua giới hạn daily_runs khi kích hoạt thủ công")

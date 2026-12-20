@@ -1,0 +1,12 @@
+{
+  "harvester": {
+    "search_url_template": "https://saramin.vn/jobs/search?keyword={keyword}",
+    "job_list_item": "div.text-card-foreground.cursor-pointer:has(a[href^=\"/detail-jobs/\"])",
+    "job_link": "a[href^=\"/detail-jobs/\"]",
+    "next_page": "nav[aria-label=\"pagination\"] a",
+    "no_results": "div:has(> img[alt=\"empty\"]):has-text(\"NO MATCHING JOBS FOUND\")"
+  },
+  "extractor": {
+    "job_posting": "script[type=\"application/ld+json\"]"
+  }
+}

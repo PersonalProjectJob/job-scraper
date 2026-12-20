@@ -6,22 +6,31 @@ from curl_cffi import requests as curl_requests
 from crawlee.crawlers import PlaywrightCrawlingContext
 
 from scrapers.config.selector_loader import load_domain_selectors
+from scrapers.utils.shared_postings import other_source_saved
 from .base import BaseExtractor
 
 logger = logging.getLogger(__name__)
 
 
 class TopDevExtractor(BaseExtractor):
+    source = 'topdev'
+
     def __init__(self, max_requests_per_crawl: int = 50, domain_config=None):
-        super().__init__(domain='topdev', max_requests_per_crawl=max_requests_per_crawl, domain_config=domain_config)
+        super().__init__(domain=self.source, max_requests_per_crawl=max_requests_per_crawl, domain_config=domain_config)
         self.selectors = self._load_selectors()
 
     def _load_selectors(self) -> dict:
-        return load_domain_selectors('topdev').get('extractor', {})
+        return load_domain_selectors(self.source).get('extractor', {})
+
+    def _persist_detail(self, link, data):
+        if other_source_saved(link.url):
+            logger.info("[%s] Shared job already saved for link #%d", self.domain, link.pk)
+            return
+        super()._persist_detail(link, data)
 
     def _parse_schema_or_html(self, html: str, base_url: str) -> Dict[str, Any] | None:
         soup = BeautifulSoup(html, 'html.parser')
-        for s in soup.find_all('script', type='application/ld+json'):
+        for s in soup.select(self.selectors['job_posting']):
             txt = (s.string or '').strip()
             if not txt or 'JobPosting' not in txt:
                 continue
@@ -41,13 +50,34 @@ class TopDevExtractor(BaseExtractor):
                             if isinstance(job_loc, list) and job_loc:
                                 job_loc = job_loc[0] if isinstance(job_loc[0], dict) else {}
                             address = job_loc.get('address') if isinstance(job_loc, dict) else str(job_loc or '')
-                            location = str(address or '')
+                            if isinstance(address, dict):
+                                fields = ('streetAddress', 'addressLocality', 'addressRegion', 'addressCountry')
+                                parts = [address.get(k) for k in fields]
+                                location = ', '.join(dict.fromkeys(
+                                    v.strip() for v in parts if isinstance(v, str) and v.strip()
+                                ))
+                            else:
+                                location = str(address or '')
 
                             base_sal = item.get('baseSalary') or {}
                             if isinstance(base_sal, list) and base_sal:
                                 base_sal = base_sal[0] if isinstance(base_sal[0], dict) else {}
                             val = base_sal.get('value') if isinstance(base_sal, dict) else {}
-                            salary = str(val.get('value') if isinstance(val, dict) else (val or 'Thoả thuận'))
+                            salary = val.get('value') if isinstance(val, dict) else val
+                            if not salary and isinstance(val, dict):
+                                bounds = [val.get(k) for k in ('minValue', 'maxValue')]
+                                if all(v is not None for v in bounds):
+                                    salary = f"{bounds[0]} - {bounds[1]}"
+                                elif bounds[0] is not None:
+                                    salary = f"Từ {bounds[0]}"
+                                elif bounds[1] is not None:
+                                    salary = f"Đến {bounds[1]}"
+                                if salary:
+                                    salary = f"{salary} {base_sal.get('currency') or ''}".strip()
+                            experience = item.get('experienceRequirements')
+                            if isinstance(experience, dict):
+                                months = experience.get('monthsOfExperience')
+                                experience = f'{months} tháng' if months is not None else ''
 
                             desc_raw = item.get('description') or ''
                             description = BeautifulSoup(desc_raw, 'html.parser').get_text('\n', strip=True)
@@ -56,13 +86,13 @@ class TopDevExtractor(BaseExtractor):
                                 'company_name': company_name,
                                 'company_url': hiring_org.get('sameAs') if isinstance(hiring_org, dict) else '',
                                 'location': location,
-                                'salary': salary,
-                                'contract_type': str(item.get('employmentType') or 'Toàn thời gian'),
+                                'salary': str(salary or ''),
+                                'contract_type': str(item.get('employmentType') or ''),
                                 'posted_time': str(item.get('datePosted') or ''),
                                 'deadline': str(item.get('validThrough') or ''),
                                 'sector': str(item.get('skills') or ''),
                                 'description': description,
-                                'experience_level': '',
+                                'experience_level': experience if isinstance(experience, str) else '',
                             }
             except Exception:
                 continue
@@ -92,7 +122,7 @@ class TopDevExtractor(BaseExtractor):
                     data = self._parse_schema_or_html(response.text, link.url)
                     if data and data.get('title'):
                         await self.save_job_detail(link.id, data, is_success=True)
-                        logger.info(f"[TopDev Fast Path] Extracted: {data['title']}")
+                        logger.info(f"[{self.domain} Fast Path] Extracted: {data['title']}")
                         return True
                     else:
                         self.note_response_failure(link.id, response)
@@ -108,7 +138,7 @@ class TopDevExtractor(BaseExtractor):
                     link.id, stage, http_status=response.status_code if stage == 'parse' else None,
                     exception=e, kind='PARSER_FAIL' if stage == 'parse' else None,
                 )
-                logger.debug(f"[TopDev Fast Path] Attempt error with proxy={bool(p)}: {e}")
+                logger.debug(f"[{self.domain} Fast Path] Attempt error with proxy={bool(p)}: {e}")
                 continue
         return False
 

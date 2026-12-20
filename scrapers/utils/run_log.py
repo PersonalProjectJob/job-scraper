@@ -146,6 +146,12 @@ def _summary(failures):
     return ' · '.join(f'{count} × {reason}' for reason, count in failures.most_common())
 
 
+def _with_duplicates(message, count):
+    if not count:
+        return message
+    return ' · '.join(filter(None, (message, f'Bỏ qua {count} mã tin trùng')))
+
+
 def finish_harvest_run(log_id, harvester, fatal=None):
     failures = harvester.failures.copy() if harvester else Counter()
     saved = harvester.saved_links if harvester else 0
@@ -154,6 +160,7 @@ def finish_harvest_run(log_id, harvester, fatal=None):
     elif not failures and not harvester.pages_received:
         failures[present_crawl_error(make_crawl_error('browser', kind='NO_REQUESTS'))['reason']] += 1
     message = f'Lưu {saved} link mới · {_summary(failures)}' if failures else ''
+    message = _with_duplicates(message, len(getattr(harvester, 'duplicate_ids', ())))
     finish_domain_run(log_id, 'FAILED' if failures else 'SUCCESS', saved, message)
 
 
@@ -164,26 +171,33 @@ def finish_extract_run(log_id, extractor, fatal=None):
 
 def finish_extract_claims(log_id, claimed_at, attempts, released=0, fatal=None):
     """Count persisted results for this claim, never the number of URLs passed to Crawlee."""
-    from app_dashboard.models import JobLink
+    from django.db.models import Exists, OuterRef
+    from app_dashboard.models import JobDetail, JobLink
+    from scrapers.utils.shared_postings import SOURCES
 
     claims = dict(attempts)
     attempted = len(claims) - released
-    saved = expired = 0
+    saved = expired = duplicates = 0
     failures = Counter()
     if claims:
         rows = JobLink.objects.filter(
             pk__in=claims, updated_at__gte=claimed_at,
-        ).values_list('pk', 'tried_count', 'status', 'extract_error__evidence')
-        for pk, tries, state, evidence in rows:
+        ).annotate(has_detail=Exists(JobDetail.objects.filter(job_url=OuterRef('url'))))
+        for pk, tries, state, evidence, domain, has_detail in rows.values_list(
+            'pk', 'tried_count', 'status', 'extract_error__evidence', 'domain', 'has_detail',
+        ):
             if tries != claims[pk]:
                 continue
             if state == 'SUCCESS':
-                saved += 1
+                if domain in SOURCES and not has_detail:
+                    duplicates += 1
+                else:
+                    saved += 1
             elif state == 'EXPIRED':
                 expired += 1
             elif state == 'FAILED':
                 failures[present_crawl_error(evidence)['reason']] += 1
-    unresolved = attempted - saved - expired - sum(failures.values())
+    unresolved = attempted - saved - expired - duplicates - sum(failures.values())
     if unresolved > 0:
         failures['Chưa xác nhận được kết quả của lượt này'] += unresolved
     if fatal:
@@ -194,4 +208,4 @@ def finish_extract_claims(log_id, claimed_at, attempts, released=0, fatal=None):
     message = ''
     if failures:
         message = f'Lưu {saved}/{attempted} tin · hết hạn {expired} · {_summary(failures)}'
-    finish_domain_run(log_id, status, saved, message)
+    finish_domain_run(log_id, status, saved, _with_duplicates(message, duplicates))

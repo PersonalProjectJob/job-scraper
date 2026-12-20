@@ -29,6 +29,7 @@ DOMAIN_STYLE = {
     'vietnamworks': ('VietnamWorks', 'sky', '#0EA5E9'),
     'itviec': ('ITviec', 'rose', '#F43F5E'),
     'topdev': ('TopDev', 'amber', '#F59E0B'),
+    'saramin': ('Saramin Vietnam', 'indigo', '#6366F1'),
     'linkedin': ('LinkedIn', 'blue', '#3B82F6'),
 }
 PROXY_EVENT_NAMES = {

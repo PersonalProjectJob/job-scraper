@@ -7,6 +7,7 @@
     "no_results": "div:has(> img[alt=\"empty\"]):has-text(\"NO MATCHING JOBS FOUND\")"
   },
   "extractor": {
+    "job_posting": "script[type=\"application/ld+json\"]",
     "bs": {
       "title": {
         "type": "first",

@@ -100,24 +100,32 @@ class ITViecExtractor(BaseExtractor):
         if proxy_url:
             request_kwargs['proxy'] = proxy_url
 
+        stage = 'http'
         try:
             async with curl_requests.AsyncSession() as session:
                 response = await session.get(link.url, **request_kwargs)
             if response.status_code == 410:
-                # 410 GONE -> Tin đã hết hạn
+                self.note_response_failure(link.id, response)
                 await self.save_job_detail(link.id, {}, is_success=False)
-                logger.info(f"[ITViec Fast Path] Job #{link.id} is 410 Gone (Expired). Marked as FAILED.")
+                logger.info(f"[ITViec Fast Path] Request for link #{link.id} returned HTTP 410.")
                 return True
             if response.status_code == 200:
+                stage = 'parse'
                 data = self._parse_job_posting_json_ld(response.text, link.url)
                 if data and data.get('title'):
                     await self.save_job_detail(link.id, data, is_success=True)
                     logger.info(f"[ITViec Fast Path] Extracted: {data['title']} @ {data['company_name']}")
                     return True
                 else:
+                    self.note_response_failure(link.id, response)
                     await self.save_job_detail(link.id, {}, is_success=False)
                     return True
+            self.note_response_failure(link.id, response)
         except Exception as e:
+            self.note_failure(
+                link.id, stage, http_status=response.status_code if stage == 'parse' else None,
+                exception=e, kind='PARSER_FAIL' if stage == 'parse' else None,
+            )
             logger.warning(f"[ITViec Fast Path] Error on {link.url}: {e}")
         return False
 

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import timedelta
 
 from django.db import transaction
 from django.utils import timezone
@@ -32,14 +33,17 @@ def _configured_runs_for_mode(domain_config, mode: str) -> int:
     raise ValueError(f'Unsupported run log mode: {mode!r}')
 
 
-def begin_domain_run(domain_config, mode: str, force: bool = False) -> DomainRunStart | None:
+def begin_domain_run(
+    domain_config, mode: str, force: bool = False, extract_lease_seconds: int = 665,
+) -> DomainRunStart | None:
     """
     Create a STARTED run log if today's configured quota is not exhausted (or force=True).
 
     The TargetDomain row is locked so multiple worker containers cannot reserve
     the same daily run slot concurrently.
     """
-    from app_dashboard.models import DomainRunLog, TargetDomain
+    from app_dashboard.models import DomainRunLog, ExtractRateLimit, TargetDomain
+    from scrapers.utils.extract_rate_limit import RATE_LIMIT_DOMAINS
 
     mode = mode.upper()
     now = timezone.now()
@@ -50,6 +54,14 @@ def begin_domain_run(domain_config, mode: str, force: bool = False) -> DomainRun
 
     with transaction.atomic():
         locked_domain = TargetDomain.objects.select_for_update().get(id=domain_config.id)
+        if mode == 'EXTRACT' and locked_domain.name in RATE_LIMIT_DOMAINS:
+            if ExtractRateLimit.objects.filter(domain=locked_domain, retry_at__gt=now).exists():
+                return None
+            if DomainRunLog.objects.filter(
+                domain=locked_domain.name, mode=mode, status='STARTED',
+                started_at__gt=now - timedelta(seconds=extract_lease_seconds),
+            ).exists():
+                return None
         configured_runs = _configured_runs_for_mode(locked_domain, mode)
         if not force and configured_runs <= 0:
             return None

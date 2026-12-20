@@ -82,22 +82,31 @@ class TopDevExtractor(BaseExtractor):
             if p:
                 request_kwargs['proxy'] = p
 
+            stage = 'http'
             try:
                 async with curl_requests.AsyncSession() as session:
                     response = await session.get(link.url, **request_kwargs)
                 if 200 <= response.status_code < 300:
+                    stage = 'parse'
                     data = self._parse_schema_or_html(response.text, link.url)
                     if data and data.get('title'):
                         await self.save_job_detail(link.id, data, is_success=True)
                         logger.info(f"[TopDev Fast Path] Extracted: {data['title']}")
                         return True
                     else:
+                        self.note_response_failure(link.id, response)
                         await self.save_job_detail(link.id, {}, is_success=False)
                         return True
                 elif response.status_code in (404, 410):
+                    self.note_response_failure(link.id, response)
                     await self.save_job_detail(link.id, {}, is_success=False)
                     return True
+                self.note_response_failure(link.id, response)
             except Exception as e:
+                self.note_failure(
+                    link.id, stage, http_status=response.status_code if stage == 'parse' else None,
+                    exception=e, kind='PARSER_FAIL' if stage == 'parse' else None,
+                )
                 logger.debug(f"[TopDev Fast Path] Attempt error with proxy={bool(p)}: {e}")
                 continue
         return False

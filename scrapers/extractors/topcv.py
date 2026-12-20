@@ -7,10 +7,12 @@ from asgiref.sync import sync_to_async
 from bs4 import BeautifulSoup
 from curl_cffi import requests as curl_requests
 from crawlee.crawlers import PlaywrightCrawlingContext
+from django.db import transaction
 from django.utils import timezone
 
-from app_dashboard.models import JobLink, JobDetail
+from app_dashboard.models import JobLinkError
 from scrapers.config.selector_loader import load_domain_selectors
+from scrapers.utils.crawl_errors import access_challenge, make_crawl_error
 from .base import BaseExtractor
 
 logger = logging.getLogger(__name__)
@@ -79,9 +81,18 @@ class TopCVExtractor(BaseExtractor):
     @sync_to_async
     def mark_job_expired(self, link_id: int) -> None:
         try:
-            JobLink.objects.filter(id=link_id).update(status='EXPIRED')
-            logger.info(f"[TopCV] Marked link #{link_id} as EXPIRED")
+            with transaction.atomic():
+                count = self.owned_link(link_id).update(status='EXPIRED', updated_at=timezone.now())
+                if count:
+                    JobLinkError.objects.update_or_create(
+                        job_link_id=link_id,
+                        defaults={
+                            'evidence': self._batch_errors[link_id], 'retry_at': None, 'rate_limit_retries': 0,
+                        },
+                    )
+                    logger.info(f"[TopCV] Marked link #{link_id} as EXPIRED")
         except Exception as e:
+            self.note_failure(link_id, 'database', kind='SAVE_ERROR')
             logger.error(f"Error marking link #{link_id} as EXPIRED: {e}")
 
     async def extract_fast_path(self, link) -> bool:
@@ -97,21 +108,36 @@ class TopCVExtractor(BaseExtractor):
         if proxy_url:
             request_kwargs['proxy'] = proxy_url
 
+        stage = 'http'
         try:
             async with curl_requests.AsyncSession() as session:
                 response = await session.get(link.url, **request_kwargs)
+            if await self.handle_rate_limit(link.id, 'http', response.status_code, response.headers):
+                return True
             if response.status_code == 200:
-                if response.url.rstrip("/") == "https://www.topcv.vn/viec-lam" or "Tìm việc làm nhanh" in response.text:
+                if response.url.rstrip("/") == "https://www.topcv.vn/viec-lam":
+                    self.note_failure(link.id, 'http', http_status=200, kind='UNEXPECTED_REDIRECT')
                     await self.mark_job_expired(link.id)
                     return True
 
+                if access_challenge(response.text):
+                    self.note_response_failure(link.id, response)
+                    return False
+                stage = 'parse'
                 soup = BeautifulSoup(response.text, 'html.parser')
                 data = self._extract_from_soup(soup)
                 if data and data.get('title'):
                     await self.save_job_detail(link.id, data, is_success=True)
                     logger.info(f"[TopCV Fast Path] Extracted: {data['title']} @ {data['company_name']}")
                     return True
+            self.note_response_failure(link.id, response)
         except Exception as e:
+            if self._rate_limit_hit:
+                raise
+            self.note_failure(
+                link.id, stage, http_status=response.status_code if stage == 'parse' else None,
+                exception=e, kind='PARSER_FAIL' if stage == 'parse' else None,
+            )
             logger.warning(f"[TopCV Fast Path] Error on {link.url}: {e}")
         return False
 
@@ -123,6 +149,7 @@ class TopCVExtractor(BaseExtractor):
             logger.warning("TopCV is inactive or disabled. Stopping.")
             return 0
 
+        self.domain_config = domain_obj
         links = await self.fetch_pending_links(batch_size=batch_size)
         if not links:
             logger.info("[topcv] No eligible links to process.")
@@ -130,22 +157,15 @@ class TopCVExtractor(BaseExtractor):
 
         logger.info(f"Fetched {len(links)} links for TopCV extraction.")
 
-        # --- Phase 1: Fast Path attempt ---
-        remaining_links = []
-        fast_success_count = 0
-
-        for link in links:
-            try:
-                success = await self.extract_fast_path(link)
-                if success:
-                    fast_success_count += 1
-                    continue
-            except Exception as e:
-                logger.warning(f"[topcv] Fast path error for {link.url}: {e}")
-            remaining_links.append(link)
+        # Use the browser directly for the single recovery probe.
+        remaining_links, fast_success_count = (links, 0) if self._rate_limit_probe else await self.run_fast_path(links)
+        if self._rate_limit_hit:
+            await self.fail_unfinished_batch_links()
+            return len(links) - self._rate_limit_released
 
         if not remaining_links:
             logger.info(f"[topcv] All {len(links)} links processed via Fast Path ({fast_success_count} succeeded).")
+            await self.fail_unfinished_batch_links()
             return fast_success_count
 
         # --- Phase 2: CloakBrowser Stealth Fallback ---
@@ -155,19 +175,41 @@ class TopCVExtractor(BaseExtractor):
         try:
             browser = await cloakbrowser.launch_async(headless=True)
             for link in remaining_links:
+                if self._rate_limit_hit:
+                    break
                 page = await browser.new_page()
+                http_status = None
+                stage = 'browser'
                 try:
-                    await page.goto(link.url, wait_until="domcontentloaded", timeout=25000)
+                    await self.pace_request(link.pk)
+                    response = await page.goto(link.url, wait_until="domcontentloaded", timeout=25000)
+                    http_status = response.status if response else None
+                    if http_status == 429 and await self.handle_rate_limit(link.id, 'browser', http_status, response.headers):
+                        break
                     await asyncio.sleep(2)
 
                     current_url = page.url.rstrip("/")
                     final_title = await page.title()
 
-                    if current_url == "https://www.topcv.vn/viec-lam" or "Tìm việc làm nhanh" in final_title or (not current_url.endswith(".html") and not current_url.endswith(".htm")):
+                    if http_status is not None and http_status >= 400:
+                        self.note_failure(link.id, 'browser', http_status=http_status)
+                        await self.save_job_detail(link.id, {}, is_success=False)
+                        continue
+                    if current_url == "https://www.topcv.vn/viec-lam":
+                        self.note_failure(link.id, 'browser', http_status=http_status, kind='UNEXPECTED_REDIRECT')
                         await self.mark_job_expired(link.id)
                         continue
 
                     content = await page.content()
+                    if final_title.lower().startswith('just a moment') or access_challenge(content):
+                        self.note_failure(link.id, 'browser', http_status=http_status, kind='ACCESS_CHALLENGE')
+                        await self.save_job_detail(link.id, {}, is_success=False)
+                        continue
+                    if current_url != link.url.rstrip('/') and not current_url.endswith(('.html', '.htm')):
+                        self.note_failure(link.id, 'browser', http_status=http_status, kind='UNEXPECTED_REDIRECT')
+                        await self.save_job_detail(link.id, {}, is_success=False)
+                        continue
+                    stage = 'parse'
                     soup = BeautifulSoup(content, 'html.parser')
                     data = self._extract_from_soup(soup)
 
@@ -175,20 +217,30 @@ class TopCVExtractor(BaseExtractor):
                         await self.save_job_detail(link.id, data, is_success=True)
                         logger.info(f"[TopCV CloakBrowser] Extracted: {data['title']}")
                     else:
+                        self.note_failure(link.id, 'parse', http_status=http_status, kind='PARSER_FAIL')
                         await self.save_job_detail(link.id, {}, is_success=False)
                         logger.warning(f"[TopCV CloakBrowser] Failed to extract #{link.id} (Title: '{final_title[:40]}')")
                 except Exception as link_err:
+                    if self._rate_limit_hit:
+                        raise
+                    self.note_failure(
+                        link.id, stage, http_status=http_status, exception=link_err,
+                        kind='PARSER_FAIL' if stage == 'parse' else None,
+                    )
                     logger.error(f"[TopCV CloakBrowser] Error on link #{link.id}: {link_err}")
                     await self.save_job_detail(link.id, {}, is_success=False)
                 finally:
                     await page.close()
             await browser.close()
         except Exception as browser_err:
+            if self._rate_limit_hit:
+                raise
             logger.error(f"[TopCV CloakBrowser] Browser session error: {browser_err}")
-            link_ids = [l.id for l in remaining_links]
-            await sync_to_async(JobLink.objects.filter(id__in=link_ids, status='PROCESSING').update)(status='FAILED')
+            await self.fail_unfinished_batch_links(make_crawl_error('browser', exception=browser_err))
+        else:
+            await self.fail_unfinished_batch_links()
 
-        return len(links)
+        return len(links) - self._rate_limit_released
 
     async def process_page(self, context: PlaywrightCrawlingContext) -> None:
         pass

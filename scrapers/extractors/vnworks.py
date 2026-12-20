@@ -106,24 +106,34 @@ class VNWorksExtractor(BaseExtractor):
         if proxy_url:
             request_kwargs['proxy'] = proxy_url
 
+        stage = 'http'
         try:
             async with curl_requests.AsyncSession() as session:
                 response = await session.get(link.url, **request_kwargs)
             if response.status_code in (404, 410):
+                self.note_response_failure(link.id, response)
                 await self.save_job_detail(link.id, {}, is_success=False)
-                logger.info(f"[VNWorks Fast Path] Job #{link.id} is {response.status_code} Not Found/Expired. Marked FAILED.")
+                logger.info(f"[VNWorks Fast Path] Request for link #{link.id} returned HTTP {response.status_code}.")
                 return True
             if response.status_code == 200:
+                stage = 'parse'
                 data = self._parse_nextjs_payload(response.text, link.url)
                 if data and data.get('title'):
                     await self.save_job_detail(link.id, data, is_success=True)
                     logger.info(f"[VNWorks Fast Path] Extracted: {data['title']} @ {data['company_name']}")
                     return True
                 else:
+                    self.note_response_failure(link.id, response)
                     if 'error' in response.text or 'not-found' in response.text or 'Microfrontend' in response.text:
                         await self.save_job_detail(link.id, {}, is_success=False)
                         return True
+            else:
+                self.note_response_failure(link.id, response)
         except Exception as e:
+            self.note_failure(
+                link.id, stage, http_status=response.status_code if stage == 'parse' else None,
+                exception=e, kind='PARSER_FAIL' if stage == 'parse' else None,
+            )
             logger.warning(f"[VNWorks Fast Path] Error on {link.url}: {e}")
         return False
 

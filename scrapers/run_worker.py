@@ -12,12 +12,17 @@ if '/app' not in sys.path:
 
 import argparse
 import asyncio
+import json
 import random
 import shutil
-from datetime import date, timedelta
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta
+from threading import Timer
 
 
 STORAGE_RETENTION_DAYS = 3
+EXTRACT_BATCH_TIMEOUT_SECONDS = 600
+EXTRACT_CANCEL_GRACE_SECONDS = 20
 
 
 def env_int(name: str, default: int) -> int:
@@ -29,6 +34,58 @@ def env_int(name: str, default: int) -> int:
     except ValueError:
         print(f"Invalid integer value for {name}={value!r}. Using default={default}.")
         return default
+
+
+def exit_stalled_extractor(domain: str) -> None:
+    print(f"Extractor batch for {domain} did not stop after its deadline. Exiting for supervisor restart.", flush=True)
+    os._exit(124)
+
+
+@contextmanager
+def extract_batch_watchdog(domain: str, timeout_seconds: int):
+    watchdog = Timer(timeout_seconds + EXTRACT_CANCEL_GRACE_SECONDS, exit_stalled_extractor, args=(domain,))
+    watchdog.daemon = True
+    watchdog.start()
+    try:
+        yield
+    finally:
+        watchdog.cancel()
+
+
+async def extract_with_deadline(extractor, batch_size: int, timeout_seconds: int) -> int:
+    batch = asyncio.create_task(extractor.extract(batch_size=batch_size))
+    try:
+        done, _ = await asyncio.wait((batch,), timeout=timeout_seconds)
+        if batch in done:
+            return batch.result()
+
+        message = f"Extractor batch for {extractor.domain} exceeded {timeout_seconds}s."
+        print(message, flush=True)
+        batch.cancel()
+        await asyncio.gather(batch, return_exceptions=True)
+        raise TimeoutError(message)
+    except asyncio.CancelledError:
+        batch.cancel()
+        await asyncio.gather(batch, return_exceptions=True)
+        raise
+
+
+def recover_interrupted_extract_batch(claim_file: Path) -> None:
+    from django.db import transaction
+    from django.utils import timezone
+
+    from app_dashboard.models import DomainRunLog
+    from scrapers.extractors.base import fail_owned_batch_links
+
+    claim = json.loads(claim_file.read_text(encoding='utf-8'))
+    with transaction.atomic():
+        count = fail_owned_batch_links(datetime.fromisoformat(claim['claimed_at']), claim['attempts'])
+        DomainRunLog.objects.filter(id=int(claim_file.stem), status='STARTED').update(
+            status='FAILED', finished_at=timezone.now(),
+            error_message='Extractor process stopped before the batch completed.',
+        )
+    claim_file.unlink()
+    print(f"Recovered {count} unfinished links from interrupted extract run {claim_file.stem}.")
 
 
 def build_harvest_storage_dir(base_storage_dir: str | None, run_info) -> str:
@@ -224,29 +281,47 @@ def main():
         
     elif args.mode == 'extract':
         async def run_extractor():
-            from app_dashboard.models import TargetDomain, JobLink, DomainRunLog
+            from app_dashboard.models import TargetDomain, DomainRunLog
             from asgiref.sync import sync_to_async
-            from django.utils import timezone
             from scrapers.extractors.base import BaseExtractor
+            from scrapers.utils.crawl_errors import make_crawl_error
+            from scrapers.utils.extract_rate_limit import RATE_LIMIT_DOMAINS, eligible_extract_links
             from scrapers.utils.run_log import begin_domain_run, finish_domain_run, get_domain_run_usage
 
             extract_storage_base_dir = args.storage_dir or os.getenv('CRAWLEE_STORAGE_DIR') or os.path.join('.', 'storage', 'extract')
+            batch_claim_dir = None
+            if args.daemon and os.getpid() == 1:
+                # The container writable layer survives Docker restarts and is private to this worker.
+                batch_claim_dir = Path('/tmp/job-scraper-extractor-claims')
+                batch_claim_dir.mkdir(exist_ok=True)
+                for claim_file in batch_claim_dir.glob('*.json'):
+                    await sync_to_async(recover_interrupted_extract_batch)(claim_file)
             
             running_tasks = {} # domain_name -> asyncio.Task
+            dispatched_once = set()
             max_parallel_domains = max(1, env_int('EXTRACT_MAX_PARALLEL_DOMAINS', 3))
-            print(f"Extractor max parallel domains: {max_parallel_domains}")
+            batch_timeout = max(1, env_int('EXTRACT_BATCH_TIMEOUT_SECONDS', EXTRACT_BATCH_TIMEOUT_SECONDS))
+            print(f"Extractor max parallel domains: {max_parallel_domains}; batch timeout: {batch_timeout}s")
 
-            async def run_extractor_task(extractor, batch_size, run_info):
+            async def finish_extractor_batch(extractor, batch_size, run_info):
                 try:
-                    items_count = await extractor.extract(batch_size=batch_size)
+                    items_count = await extract_with_deadline(extractor, batch_size, batch_timeout)
+                    await extractor.finish_rate_limit_wait()
                 except asyncio.CancelledError:
+                    await extractor.fail_unfinished_batch_links(make_crawl_error('batch', kind='BATCH_INTERRUPTED'))
+                    await extractor.finish_rate_limit_wait()
                     await sync_to_async(finish_domain_run)(
                         run_info.log_id,
                         'FAILED',
                         error_message='Extractor task cancelled.',
                     )
+                    if extractor.batch_claim_file:
+                        extractor.batch_claim_file.unlink(missing_ok=True)
                     raise
                 except Exception as exc:
+                    kind = 'BATCH_TIMEOUT' if isinstance(exc, TimeoutError) else 'EXTRACTION_ERROR'
+                    await extractor.fail_unfinished_batch_links(make_crawl_error('batch', kind=kind))
+                    await extractor.finish_rate_limit_wait()
                     await sync_to_async(finish_domain_run)(
                         run_info.log_id,
                         'FAILED',
@@ -264,6 +339,13 @@ def main():
                             'SUCCESS',
                             items_count=items_count or 0,
                         )
+
+                if extractor.batch_claim_file:
+                    extractor.batch_claim_file.unlink(missing_ok=True)
+
+            async def run_extractor_task(extractor, batch_size, run_info):
+                with extract_batch_watchdog(extractor.domain, batch_timeout):
+                    await finish_extractor_batch(extractor, batch_size, run_info)
 
             print("Manager Extractor đã khởi động. Quét liên tục và pacing thông minh.")
             
@@ -296,44 +378,28 @@ def main():
                     if len(running_tasks) >= max_parallel_domains:
                         break
 
-                    if domain.name not in running_tasks:
-                        # KIỂM TRA ĐIỀU KIỆN TRƯỚC: Domain có link PENDING hoặc FAILED đủ điều kiện retry không?
-                        if not args.force:
-                            has_pending = await sync_to_async(
-                                JobLink.objects.filter(domain=domain.name, status='PENDING').exists
-                            )()
-                            if not has_pending:
-                                now = timezone.now()
-                                cooldown_unit = int(os.getenv('FAILED_RETRY_COOLDOWN_UNIT_SECONDS', str(30 * 60)))
-                                has_retryable = False
-                                for tried_count in range(3):
-                                    cooldown_seconds = tried_count * cooldown_unit
-                                    has_retryable = await sync_to_async(
-                                        JobLink.objects.filter(
-                                            domain=domain.name,
-                                            status='FAILED',
-                                            tried_count=tried_count,
-                                            updated_at__lte=now - timedelta(seconds=cooldown_seconds),
-                                        ).exists
-                                    )()
-                                    if has_retryable:
-                                        break
-                                if not has_retryable:
-                                    # Không có link nào cần extract -> BỎ QUA, KHÔNG CHIẾM QUOTA!
-                                    continue
+                    if domain.name not in running_tasks and domain.name not in dispatched_once:
+                        if (not args.force or domain.name in RATE_LIMIT_DOMAINS) and not await sync_to_async(
+                            lambda: eligible_extract_links(domain.name).exists()
+                        )():
+                            continue
 
                         module_path = f"scrapers.extractors.{domain.name}"
                         extractor_class = get_class_dynamically(module_path, BaseExtractor)
                         
                         if extractor_class:
-                            run_info = await sync_to_async(begin_domain_run)(domain, 'EXTRACT', force=args.force)
+                            run_info = await sync_to_async(begin_domain_run)(
+                                domain, 'EXTRACT', force=args.force,
+                                extract_lease_seconds=batch_timeout + EXTRACT_CANCEL_GRACE_SECONDS + 45,
+                            )
                             if not run_info:
-                                usage = await sync_to_async(get_domain_run_usage)(domain, 'EXTRACT')
-                                print(
-                                    f"Skip Extractor domain={domain.name}: "
-                                    f"daily_runs={usage.used_runs}/{usage.configured_runs} "
-                                    f"run_date={usage.run_date}."
-                                )
+                                if domain.name not in RATE_LIMIT_DOMAINS:
+                                    usage = await sync_to_async(get_domain_run_usage)(domain, 'EXTRACT')
+                                    print(
+                                        f"Skip Extractor domain={domain.name}: "
+                                        f"daily_runs={usage.used_runs}/{usage.configured_runs} "
+                                        f"run_date={usage.run_date}."
+                                    )
                                 continue
 
                             print(
@@ -343,9 +409,13 @@ def main():
                             )
                             cleanup_daily_storage(extract_storage_base_dir, run_info.run_date)
                             extractor = extractor_class(domain_config=domain)
+                            if batch_claim_dir:
+                                extractor.batch_claim_file = batch_claim_dir / f'{run_info.log_id}.json'
                             batch_size = max(1, int(getattr(domain, 'extract_batch_size', 3) or 3))
                             task = asyncio.create_task(run_extractor_task(extractor, batch_size, run_info))
                             running_tasks[domain.name] = task
+                            if not args.daemon:
+                                dispatched_once.add(domain.name)
                         else:
                             print(f"Chưa hỗ trợ Extractor cho domain: {domain.name}")
 

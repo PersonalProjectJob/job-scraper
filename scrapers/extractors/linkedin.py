@@ -98,22 +98,36 @@ class LinkedInExtractor(BaseExtractor):
         if proxy_url:
             request_kwargs['proxy'] = proxy_url
 
+        stage = 'http'
         try:
             async with curl_requests.AsyncSession() as session:
                 response = await session.get(guest_url, **request_kwargs)
+            if await self.handle_rate_limit(link.id, 'http', response.status_code, response.headers):
+                return True
             if response.status_code == 200:
+                stage = 'parse'
                 data = self._parse_html_content(response.text, guest_url)
                 if data and data.get('title'):
                     await self.save_job_detail(link.id, data, is_success=True)
                     logger.info(f"[LinkedIn Fast Path] Extracted: {data['title']} @ {data['company_name']}")
                     return True
                 else:
+                    self.note_response_failure(link.id, response)
                     await self.save_job_detail(link.id, {}, is_success=False)
                     return True
             elif response.status_code in (404, 410):
+                self.note_response_failure(link.id, response)
                 await self.save_job_detail(link.id, {}, is_success=False)
                 return True
+            else:
+                self.note_response_failure(link.id, response)
         except Exception as e:
+            if self._rate_limit_hit:
+                raise
+            self.note_failure(
+                link.id, stage, http_status=response.status_code if stage == 'parse' else None,
+                exception=e, kind='PARSER_FAIL' if stage == 'parse' else None,
+            )
             logger.warning(f"[LinkedIn Fast Path] Error on {link.url}: {e}")
         return False
 

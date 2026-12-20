@@ -206,6 +206,23 @@ class JobLink(models.Model):
         ]
 
 
+class JobLinkError(models.Model):
+    job_link = models.OneToOneField(
+        JobLink, on_delete=models.CASCADE, primary_key=True, related_name='extract_error',
+    )
+    evidence = models.JSONField()
+    retry_at = models.DateTimeField(null=True)
+    rate_limit_retries = models.PositiveSmallIntegerField(default=0, db_default=0)
+
+
+class ExtractRateLimit(models.Model):
+    domain = models.OneToOneField(
+        TargetDomain, on_delete=models.CASCADE, primary_key=True, related_name='extract_rate_limit',
+    )
+    retry_at = models.DateTimeField()
+    consecutive_responses = models.PositiveSmallIntegerField()
+
+
 class JobDetail(models.Model):
     job_url = models.URLField(max_length=1000, unique=True, verbose_name="URL Công việc")
     title = models.CharField(max_length=500, null=True, blank=True, verbose_name="Tiêu đề công việc")

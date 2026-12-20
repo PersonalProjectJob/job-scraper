@@ -6,7 +6,7 @@
             {% pagination cl %}
 
             <div class="dashboard-footer-actions ml-auto flex flex-row flex-wrap items-center justify-end gap-2">
-                {% if cl.show_admin_actions %}
+                {% if cl.show_admin_actions and cl.model_admin.actions_on_bottom %}
                     <div class="dashboard-delete-error" role="alert" hidden>
                         {% translate "Select at least one item before deleting." %}
                     </div>

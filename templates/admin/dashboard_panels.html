@@ -1,0 +1,546 @@
+{% load l10n %}
+{% if not database_available %}
+  <div class="dd-card-panel" role="alert">Không đọc được số liệu từ database. Hãy thử làm mới.</div>
+{% else %}
+  <!-- =========================================================================
+       TAB 1: OVERVIEW
+       ========================================================================= -->
+  <div id="tab-content-overview">
+
+    <!-- 4 High-Density Telemetry Cards -->
+    <div class="dd-kpi-grid">
+
+      <!-- Card 1: Crawled Jobs -->
+      <div class="dd-kpi-card">
+        <div class="dd-kpi-header">
+          <span class="dd-kpi-title">Crawled Jobs</span>
+          <span class="dd-kpi-badge-green">+<span id="kpi-today-jobs">{{ new_jobs_today }}</span> new</span>
+        </div>
+        <div class="dd-kpi-value" id="kpi-total-jobs">{{ total_jobs }}</div>
+        <div class="dd-kpi-subtext">Crawled Jobs</div>
+        <div class="dd-kpi-footer">
+          <span>Vector Coverage:</span>
+          <span style="color: #34D399; font-weight: 700;" id="kpi-vector-coverage">{{ vector_coverage_str }}</span>
+        </div>
+      </div>
+
+      <div class="dd-kpi-card">
+        <div class="dd-kpi-header">
+          <span class="dd-kpi-title">Cấu hình proxy</span>
+          <a class="dd-kpi-badge-blue" href="{% url 'admin:app_dashboard_proxyconfig_changelist' %}">{{ proxy.active_count }} proxy bật</a>
+        </div>
+        <div class="dd-kpi-value" id="kpi-proxy-domains">{{ proxy.enabled_domains }} / {{ active_count }}</div>
+        <div class="dd-kpi-subtext">Sàn bật proxy · {{ proxy.configured_domains }} có cấu hình</div>
+        <div class="dd-kpi-footer" style="flex-wrap:wrap;gap:4px">
+          <span>{{ proxy.names|join:", "|default:"Không có proxy bật"|truncatechars:30 }}</span>
+          <span>IP ra và độ trễ chưa đo</span>
+        </div>
+      </div>
+
+      <!-- Card 3: Active Sàn -->
+      <div class="dd-kpi-card">
+        <div class="dd-kpi-header">
+          <span class="dd-kpi-title">Active Sàn</span>
+          <span class="dd-kpi-badge-blue">{{ active_count }} / {{ domains|length }} Portals</span>
+        </div>
+        <div class="dd-kpi-value" id="kpi-active-domains">{{ active_count }}</div>
+        <div class="dd-kpi-subtext">Active Sàn</div>
+        <div class="dd-kpi-footer">
+          <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 140px;">{{ active_names|default:"—" }}</span>
+          <span style="white-space:nowrap;color:#34D399">Harvest {{ harvest_count }} · Extract {{ extract_count }}</span>
+        </div>
+      </div>
+
+      <!-- Card 4: Keywords -->
+      <div class="dd-kpi-card" onclick="switchTab('keywords')" style="cursor: pointer;" title="Nhấn để mở Keyword Pool">
+        <div class="dd-kpi-header">
+          <span class="dd-kpi-title">Từ khóa</span>
+          <span class="dd-kpi-badge-amber">{{ vip_design_keywords|length }} Design</span>
+        </div>
+        <div class="dd-kpi-value" id="kpi-total-keywords">{{ total_keywords_count }}</div>
+        <div class="dd-kpi-subtext">Keyword Pool (Click để mở) ↗</div>
+        <div class="dd-kpi-footer">
+          <span>Đang bật</span>
+          <span style="color: #C084FC; font-weight: 700;">{{ active_keywords_count }} / {{ total_keywords_count }}</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Middle Grid: Crawl Throughput Chart + 24/7 Engine Daemons -->
+    <div class="dd-middle-grid">
+
+      <!-- Chart Panel (7 cols) -->
+      <div class="dd-card-panel">
+        <div>
+          <div class="dd-panel-header">
+            <div>
+              <h2 class="dd-panel-title">Tin mới và link lỗi</h2>
+              <div class="dd-panel-subtitle">7 ngày · Tin theo ngày lưu, link còn FAILED theo ngày cập nhật cuối (giờ Việt Nam)</div>
+            </div>
+            <div class="dd-chart-legend">
+              <span class="dd-legend-success">
+                <span class="dd-dot" style="background-color: #10B981;"></span> Tin mới
+              </span>
+              <span class="dd-legend-error">
+                <span class="dd-dot" style="background-color: #F43F5E;"></span> Link lỗi
+              </span>
+            </div>
+          </div>
+          <div style="width: 100%; height: 210px; min-height: 210px; position: relative;">
+          <canvas id="crawlerThroughputChart" role="img" aria-label="Tin mới và link lỗi theo ngày"></canvas>
+          <div id="chart-fallback" hidden></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 24/7 Daemons Status Panel (5 cols) -->
+      <div class="dd-card-panel">
+        <div>
+          <div class="dd-panel-header">
+            <h2 class="dd-panel-title">Máy chủ và tiến trình</h2>
+            <span class="dd-panel-subtitle" id="host-sample">
+              {% if host_metrics.available %}{{ host_metrics.host }} · {{ host_metrics.measured_at }}{% else %}{{ host_metrics.message }}{% endif %}
+            </span>
+          </div>
+          <div class="dd-daemons-grid">
+            {% for row in host_metrics.services %}
+              <div class="dd-daemon-pill-{% if row.state == 'running' %}ok{% else %}warn{% endif %}">{{ row.service }} · {{ row.state }}</div>
+            {% empty %}<span>Chưa có trạng thái container</span>{% endfor %}
+          </div>
+          <div class="dd-panel-subtitle" style="margin-top:8px">
+            {% for row in host_metrics.services %}
+              {% if row.lines %}{{ row.service }} · {{ row.timeouts }}/{{ row.lines }} dòng log có timeout<br>{% endif %}
+            {% endfor %}
+            {% if host_metrics.available %}Mẫu tối đa 1.000 dòng mỗi worker trong 20 phút. Trạng thái container độc lập với kết quả crawl.{% endif %}
+          </div>
+
+        </div>
+
+        <div style="padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.06); display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #94A3B8; margin-top: 10px;">
+          <span id="host-usage">{% if host_metrics.available %}RAM {{ host_metrics.memory_used_mb }} / {{ host_metrics.memory_total_mb }} MiB · CPU {{ host_metrics.cpu_pct }}%{% else %}RAM / CPU chưa có số đo{% endif %}</span>
+          <div style="display: flex; gap: 6px;">
+            <button onclick="switchTab('deepseek'); runDeepSeekDoctor();" class="dd-mini-btn" style="background: rgba(147,51,234,0.15); color: #C084FC; border-color: rgba(147,51,234,0.3);">
+              🤖 Chẩn đoán
+            </button>
+            <button onclick="triggerAutoFixCluster()" class="dd-mini-btn" style="background: rgba(244,63,94,0.15); color: #FB7185; border-color: rgba(244,63,94,0.3);">
+              🛠️ Sửa Lỗi
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Section: Target Portals & Recent Crawls Matrix Table -->
+    <div class="dd-table-panel">
+      <div class="dd-panel-header">
+        <div>
+          <h2 class="dd-panel-title">Target Portals & Recent Crawls Matrix</h2>
+          <div class="dd-panel-subtitle">Trạng thái thu thập, bóc tách và điều khiển từng sàn</div>
+        </div>
+        <div style="display: flex; gap: 8px;">
+          <button onclick="triggerManualCrawl('harvest', 'all')" class="dd-mini-btn dd-mini-btn-emerald">
+            ▶ Harvest tất cả
+          </button>
+          <button onclick="triggerManualCrawl('extract', 'all')" class="dd-mini-btn dd-mini-btn-sky">
+            ⚡ Extract tất cả
+          </button>
+          <button onclick="switchTab('domains')" style="background: none; border: none; font-size: 12px; font-weight: 700; color: #38BDF8; cursor: pointer; margin-left: 8px;">
+            Cấu hình chi tiết →
+          </button>
+        </div>
+      </div>
+
+      <div style="overflow-x: auto;">
+        <table class="dd-data-table">
+          <thead>
+            <tr>
+              <th>Portal Name</th>
+              <th>H / E mỗi ngày</th>
+              <th>Hàng đợi bóc tách</th>
+              <th style="width: 200px;">SUCCESS / tổng link</th>
+              <th>Tin khớp URL</th>
+              <th>Manual Triggers</th>
+              <th style="text-align: right;">Active</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for domain in domains %}
+            <tr>
+              <td>
+                <div class="dd-portal-name">
+                  <div class="dd-portal-dot" style="background-color: {{ domain.accent }};"></div>
+                  <span>{{ domain.display_name }}</span>
+                </div>
+              </td>
+              <td style="font-weight: 600; color: #CBD5E1;">
+                {{ domain.harvest_runs_per_day }}h / {{ domain.extract_runs_per_day }}e
+              </td>
+              <td>
+                <span id="extract-status-{{ domain.id }}" class="{{ domain.c_badge }}">{{ domain.c_text }}</span>
+              </td>
+              <td>
+                <div class="dd-progress-container">
+                  <div class="dd-progress-label">
+                    <span>{{ domain.expired_links }} hết hạn</span>
+                    <strong style="color: #38BDF8;">{{ domain.pass_label }} ({{ domain.success_links }}/{{ domain.links_count }})</strong>
+                  </div>
+                  <div class="dd-progress-track">
+                    <div class="dd-progress-fill" style="width: {{ domain.pass_rate|default_if_none:0|unlocalize }}%;"></div>
+                  </div>
+                </div>
+              </td>
+              <td style="font-weight: 800; color: #FFFFFF;">{{ domain.jobs_count }} jobs</td>
+              <td>
+                <div style="display: flex; align-items: center; gap: 6px;">
+                  <button onclick="triggerManualCrawl('harvest', '{{ domain.name|escapejs }}')" class="dd-mini-btn dd-mini-btn-emerald" title="Quét thu thập link mới từ {{ domain.display_name }}">
+                    ▶ Harvest
+                  </button>
+                  <button onclick="triggerManualCrawl('extract', '{{ domain.name|escapejs }}')" class="dd-mini-btn dd-mini-btn-sky" title="Bóc tách JD cho {{ domain.display_name }}">
+                    ⚡ Extract
+                  </button>
+                </div>
+              </td>
+              <td style="text-align: right;">
+                <label class="dd-switch">
+                  <input type="checkbox" {% if domain.is_active %}checked{% endif %} data-domain-id="{{ domain.id }}" data-field="is_active" aria-label="{{ domain.display_name }} is_active" onchange="toggleDomainAJAX(this)">
+                  <span class="dd-slider"></span>
+                </label>
+              </td>
+            </tr>
+          {% empty %}<tr><td colspan="7">Chưa cấu hình sàn.</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- =========================================================================
+       TAB 2: WORKER LOGS
+       ========================================================================= -->
+  <div id="tab-content-logs" style="display: none;">
+    <div class="dd-table-panel">
+      <div class="dd-panel-header">
+        <div>
+          <h2 class="dd-panel-title">Nhật ký chạy gần nhất</h2>
+          <div class="dd-panel-subtitle">Lọc trong {{ recent_logs|length }} bản ghi mới nhất</div>
+        </div>
+        <div style="display: flex; gap: 10px;">
+          <select id="log-filter-domain" class="dd-dropdown-btn" style="padding: 6px 12px; background: #0D1527; color: #FFF; outline: none;" onchange="filterLogsTable()">
+            <option value="all" style="background: #111A2E; color: #FFF;">Tất cả sàn</option>
+            {% for domain in domains %}<option value="{{ domain.name|lower }}">{{ domain.display_name }}</option>{% endfor %}
+
+          </select>
+          <select id="log-filter-status" class="dd-dropdown-btn" style="padding: 6px 12px; background: #0D1527; color: #FFF; outline: none;" onchange="filterLogsTable()">
+            <option value="all" style="background: #111A2E; color: #FFF;">Tất cả trạng thái</option>
+            {% for status in log_statuses %}<option value="{{ status }}">{{ status }}</option>{% endfor %}
+
+          </select>
+        </div>
+      </div>
+
+      <div style="overflow-x: auto;">
+        <table class="dd-data-table" id="worker-logs-table">
+          <thead>
+            <tr>
+              <th>Domain</th>
+              <th>Mode</th>
+              <th>Status</th>
+              <th>Run #</th>
+              <th>Started At</th>
+              <th>Finished At</th>
+              <th>Items Count</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody id="logs-tbody">
+            {% for log in recent_logs %}
+            <tr class="log-row" data-domain="{{ log.domain|lower }}" data-status="{{ log.status }}">
+              <td style="font-weight: 700; color: #FFFFFF; text-transform: uppercase;">{{ log.domain }}</td>
+              <td><span style="padding: 2px 6px; border-radius: 4px; background: #1E293B; font-family: monospace; font-size: 11px;">{{ log.mode }}</span></td>
+              <td>
+                {% if log.status == 'SUCCESS' %}
+                <span class="dd-status-badge-ok">SUCCESS</span>
+                {% elif log.status == 'STARTED' %}
+                <span class="dd-status-badge-pending">STARTED</span>
+                {% else %}
+                <span style="padding: 4px 10px; border-radius: 20px; font-size: 11px; font-weight: 700; background: rgba(244,63,94,0.15); color: #FB7185; border: 1px solid rgba(244,63,94,0.35);">{{ log.status }}</span>
+                {% endif %}
+              </td>
+              <td>{{ log.run_number }}/{{ log.configured_runs }}</td>
+              <td style="font-family: monospace; color: #94A3B8;">{{ log.started_at|date:"H:i:s d/m" }}</td>
+              <td style="font-family: monospace; color: #94A3B8;">{% if log.finished_at %}{{ log.finished_at|date:"H:i:s d/m" }}{% else %}Chưa kết thúc{% endif %}</td>
+              <td style="font-weight: 700; color: #FFFFFF;">{{ log.items_count }}</td>
+              <td style="max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                {% if log.error_message %}
+                <span style="color: #FB7185; cursor: pointer;" onclick="alert('Lỗi: {{ log.error_message|escapejs }}')">⚠️ {{ log.error_message }}</span>
+                {% else %}
+                {% if log.status == 'SUCCESS' %}✓{% else %}—{% endif %}
+                {% endif %}
+              </td>
+            </tr>
+          {% empty %}<tr><td colspan="8">Chưa có nhật ký.</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       TAB 3: PORTAL MATRIX
+       ========================================================================= -->
+  <div id="tab-content-domains" style="display: none;">
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px;">
+      {% for domain in domains %}
+      <div class="dd-card-panel" style="gap: 16px;">
+        <div>
+          <div class="dd-panel-header">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <div class="dd-portal-dot" style="background-color: {{ domain.accent }};"></div>
+              <h3 style="font-size: 15px; font-weight: 800; color: #FFFFFF; text-transform: uppercase; margin: 0;">{{ domain.display_name }}</h3>
+            </div>
+            <span style="font-size: 12px; font-weight: 700; color: #34D399;">{{ domain.pass_label }} SUCCESS</span>
+          </div>
+
+          <div style="display: flex; flex-direction: column; gap: 12px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px;">
+              <span style="color: #CBD5E1; font-weight: 600;">Trạng thái sàn:</span>
+              <label class="dd-switch">
+                <input type="checkbox" {% if domain.is_active %}checked{% endif %} data-domain-id="{{ domain.id }}" data-field="is_active" aria-label="{{ domain.display_name }} is_active" onchange="toggleDomainAJAX(this)">
+                <span class="dd-slider"></span>
+              </label>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px;">
+              <span style="color: #CBD5E1; font-weight: 600;">Harvester (Thu thập link):</span>
+              <label class="dd-switch">
+                <input type="checkbox" {% if domain.is_harvest_enabled %}checked{% endif %} data-domain-id="{{ domain.id }}" data-field="is_harvest_enabled" aria-label="{{ domain.display_name }} is_harvest_enabled" onchange="toggleDomainAJAX(this)">
+                <span class="dd-slider"></span>
+              </label>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px;">
+              <span style="color: #CBD5E1; font-weight: 600;">Extractor (Bóc tách JD):</span>
+              <label class="dd-switch">
+                <input type="checkbox" {% if domain.is_extract_enabled %}checked{% endif %} data-domain-id="{{ domain.id }}" data-field="is_extract_enabled" aria-label="{{ domain.display_name }} is_extract_enabled" onchange="toggleDomainAJAX(this)">
+                <span class="dd-slider"></span>
+              </label>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px;">
+              <span style="color: #CBD5E1; font-weight: 600;">Dùng proxy ({{ domain.proxy_count }} cấu hình):</span>
+              <label class="dd-switch">
+                <input type="checkbox" {% if domain.is_proxy_enabled %}checked{% endif %} data-domain-id="{{ domain.id }}" data-field="is_proxy_enabled" aria-label="{{ domain.display_name }} is_proxy_enabled" onchange="toggleDomainAJAX(this)">
+                <span class="dd-slider"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+          <div class="dd-panel-subtitle" style="margin:8px 0">
+            {{ domain.c_text }} · {{ domain.runs_today }}/{{ domain.extract_runs_per_day }} lượt bóc tách hôm nay<br>
+            {{ domain.success_links }} thành công · {{ domain.failed_links }} lỗi · {{ domain.expired_links }} hết hạn<br>
+            {% for event in domain.proxy_events %}{{ event }}<br>{% empty %}Chưa có log nạp proxy gần đây{% endfor %}
+          </div>
+        <div style="padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.06); display: flex; justify-content: space-between; align-items: center; font-size: 12px;">
+          <div style="display: flex; gap: 6px;">
+            <button onclick="triggerManualCrawl('harvest', '{{ domain.name|escapejs }}')" class="dd-mini-btn dd-mini-btn-emerald">
+              ▶ Harvest
+            </button>
+            <button onclick="triggerManualCrawl('extract', '{{ domain.name|escapejs }}')" class="dd-mini-btn dd-mini-btn-sky">
+              ⚡ Extract
+            </button>
+          </div>
+          <a href="{% url 'admin:app_dashboard_targetdomain_change' domain.id %}" class="dd-btn-ghost" style="padding: 4px 10px; font-size: 11px;">
+            Cấu hình →
+          </a>
+        </div>
+      </div>
+    {% empty %}<p>Chưa cấu hình sàn.</p>{% endfor %}
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       TAB 4: KEYWORD POOL
+       ========================================================================= -->
+  <div id="tab-content-keywords" style="display: none; gap: 16px; flex-direction: column;">
+
+    <!-- Action Panel: Thêm Từ Khóa Thủ Công (Manual Keyword Add Flow) -->
+    <div class="dd-card-panel" style="border-left: 4px solid #10B981;">
+      <div class="dd-panel-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div style="width: 36px; height: 36px; border-radius: 8px; background: rgba(16,185,129,0.18); border: 1px solid rgba(16,185,129,0.35); display: flex; align-items: center; justify-content: center; font-size: 18px;">
+            🎯
+          </div>
+          <div>
+            <h2 class="dd-panel-title">Thêm Từ Khóa Quét Thủ Công (Add Manual Keyword to Pool)</h2>
+            <div class="dd-panel-subtitle">Từ khóa đang bật được đọc khi Harvester bắt đầu chu kỳ mới</div>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span class="dd-kpi-badge-green" id="kpi-pool-active-count"><span id="count-total-pool">{{ active_keywords_count }}</span> / {{ total_keywords_count }} đang bật</span>
+        </div>
+      </div>
+
+      <!-- Input Form -->
+      <div style="display: flex; gap: 10px; align-items: center; margin-top: 14px; flex-wrap: wrap;">
+        <div style="position: relative; flex: 1; min-width: 260px;">
+          <input type="text" id="input-new-keyword" placeholder="Nhập từ khóa mới (ví dụ: QA/QC, Project Owner, PM, Automation Tester, Flutter...)"
+                 onkeydown="if(event.key==='Enter'){event.preventDefault();submitAddKeyword();}"
+                 style="width: 100%; background: #0D1527; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 10px 14px; font-size: 13px; color: #FFFFFF; outline: none; transition: border-color 0.2s;" />
+        </div>
+        <button type="button" id="btn-submit-keyword" onclick="submitAddKeyword()"
+                class="dd-mini-btn dd-mini-btn-emerald" style="padding: 10px 20px; font-size: 13px; font-weight: 700; height: auto; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+          <span>➕</span><span>Thêm Vào Pool</span>
+        </button>
+      </div>
+
+    </div>
+
+    <div class="dd-card-panel" style="border-left: 4px solid #F59E0B;">
+      <div class="dd-panel-header">
+        <div>
+          <h2 class="dd-panel-title">Từ khóa thiết kế</h2>
+          <div class="dd-panel-subtitle">Phân nhóm theo tên từ khóa</div>
+        </div>
+        <span class="dd-kpi-badge-amber">{{ vip_design_keywords|length }} từ khóa</span>
+      </div>
+
+      <div id="container-design-keywords" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px;">
+        {% for kw in vip_design_keywords %}
+        <div id="kw-card-{{ kw.id }}" style="background: #0D1527; border: 1px solid rgba(255,255,255,0.07); border-radius: 8px; padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; opacity: {% if kw.is_active %}1{% else %}0.5{% endif %};">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <div id="kw-dot-{{ kw.id }}" onclick="toggleKeywordStatus({{ kw.id }})" style="width: 8px; height: 8px; border-radius: 50%; background-color: {% if kw.is_active %}#F59E0B{% else %}#64748B{% endif %}; cursor: pointer;" title="Nhấn để Bật/Tắt hoạt động"></div>
+            <span style="font-size: 13px; font-weight: 700; color: #FFFFFF;">{{ kw.name }}</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <span style="font-size: 9px; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: rgba(245,158,11,0.15); color: #FBBF24;">Design</span>
+            <button type="button" onclick="deleteKeyword({{ kw.id }}, '{{ kw.name|escapejs }}')" style="background: none; border: none; color: #64748B; cursor: pointer; font-size: 16px; line-height: 1; padding: 0 4px;" title="Xóa từ khóa">&times;</button>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- Categorized Grid (QA/QC, PO/PM, Engineering, Data/AI) -->
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px;">
+
+      <!-- Panel 1: QA / QC (Quality Assurance & Control) -->
+      <div class="dd-card-panel" style="border-left: 4px solid #10B981;">
+        <div class="dd-panel-header" style="margin-bottom: 12px;">
+          <div>
+            <h3 style="font-size: 13px; font-weight: 700; color: #34D399; text-transform: uppercase; margin: 0;">QA / QC & Software Testing (<span id="count-qa-qc">{{ qa_qc_keywords|length }}</span>)</h3>
+            <div style="font-size: 11px; color: #94A3B8; margin-top: 2px;">Kiểm thử phần mềm, Quality Assurance, Quality Control & Automation Test</div>
+          </div>
+          <span style="font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 4px; background: rgba(16,185,129,0.15); color: #34D399; border: 1px solid rgba(16,185,129,0.3);">QA/QC</span>
+        </div>
+        <div id="container-qa_qc-keywords" style="display: flex; flex-wrap: wrap; gap: 8px;">
+          {% for kw in qa_qc_keywords %}
+          <span id="kw-card-{{ kw.id }}" style="padding: 6px 12px; border-radius: 8px; background: #0D1527; border: 1px solid rgba(16,185,129,0.25); font-size: 12px; font-weight: 600; color: #E2E8F0; display: inline-flex; align-items: center; gap: 8px; opacity: {% if kw.is_active %}1{% else %}0.5{% endif %};">
+            <span id="kw-dot-{{ kw.id }}" onclick="toggleKeywordStatus({{ kw.id }})" style="width: 6px; height: 6px; border-radius: 50%; background-color: {% if kw.is_active %}#34D399{% else %}#64748B{% endif %}; cursor: pointer;" title="Nhấn để Bật/Tắt hoạt động"></span>
+            <span>{{ kw.name }}</span>
+            <button type="button" onclick="deleteKeyword({{ kw.id }}, '{{ kw.name|escapejs }}')" style="background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 14px; line-height: 1; padding: 0;" title="Xóa từ khóa">&times;</button>
+          </span>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Panel 2: Product & Project Management (PO / PM) -->
+      <div class="dd-card-panel" style="border-left: 4px solid #8B5CF6;">
+        <div class="dd-panel-header" style="margin-bottom: 12px;">
+          <div>
+            <h3 style="font-size: 13px; font-weight: 700; color: #A78BFA; text-transform: uppercase; margin: 0;">Project & Product Management (PO / PM) (<span id="count-management">{{ management_keywords|length }}</span>)</h3>
+            <div style="font-size: 11px; color: #94A3B8; margin-top: 2px;">Quản trị Dự án, Chủ sở hữu Sản phẩm & Quản lý Quy trình Agile/Scrum</div>
+          </div>
+          <span style="font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 4px; background: rgba(139,92,246,0.15); color: #A78BFA; border: 1px solid rgba(139,92,246,0.3);">PO/PM</span>
+        </div>
+        <div id="container-management-keywords" style="display: flex; flex-wrap: wrap; gap: 8px;">
+          {% for kw in management_keywords %}
+          <span id="kw-card-{{ kw.id }}" style="padding: 6px 12px; border-radius: 8px; background: #0D1527; border: 1px solid rgba(139,92,246,0.25); font-size: 12px; font-weight: 600; color: #E2E8F0; display: inline-flex; align-items: center; gap: 8px; opacity: {% if kw.is_active %}1{% else %}0.5{% endif %};">
+            <span id="kw-dot-{{ kw.id }}" onclick="toggleKeywordStatus({{ kw.id }})" style="width: 6px; height: 6px; border-radius: 50%; background-color: {% if kw.is_active %}#A78BFA{% else %}#64748B{% endif %}; cursor: pointer;" title="Nhấn để Bật/Tắt hoạt động"></span>
+            <span>{{ kw.name }}</span>
+            <button type="button" onclick="deleteKeyword({{ kw.id }}, '{{ kw.name|escapejs }}')" style="background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 14px; line-height: 1; padding: 0;" title="Xóa từ khóa">&times;</button>
+          </span>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Panel 3: Engineering Keywords -->
+      <div class="dd-card-panel" style="border-left: 4px solid #38BDF8;">
+        <div class="dd-panel-header" style="margin-bottom: 12px;">
+          <div>
+            <h3 style="font-size: 13px; font-weight: 700; color: #38BDF8; text-transform: uppercase; margin: 0;">Engineering & Tech Stack (<span id="count-engineering">{{ engineering_count }}</span>)</h3>
+            <div style="font-size: 11px; color: #94A3B8; margin-top: 2px;">Lập trình viên: Frontend, Backend, Fullstack, DevOps & Kiến trúc Cloud</div>
+          </div>
+          <span style="font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 4px; background: rgba(56,189,248,0.15); color: #38BDF8; border: 1px solid rgba(56,189,248,0.3);">TECH</span>
+        </div>
+        <div id="container-engineering-keywords" style="display: flex; flex-wrap: wrap; gap: 8px;">
+          {% for kw in engineering_keywords %}
+          <span id="kw-card-{{ kw.id }}" style="padding: 6px 12px; border-radius: 8px; background: #0D1527; border: 1px solid rgba(255,255,255,0.08); font-size: 12px; font-weight: 600; color: #E2E8F0; display: inline-flex; align-items: center; gap: 8px; opacity: {% if kw.is_active %}1{% else %}0.5{% endif %};">
+            <span id="kw-dot-{{ kw.id }}" onclick="toggleKeywordStatus({{ kw.id }})" style="width: 6px; height: 6px; border-radius: 50%; background-color: {% if kw.is_active %}#38BDF8{% else %}#64748B{% endif %}; cursor: pointer;" title="Nhấn để Bật/Tắt hoạt động"></span>
+            <span>{{ kw.name }}</span>
+            <button type="button" onclick="deleteKeyword({{ kw.id }}, '{{ kw.name|escapejs }}')" style="background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 14px; line-height: 1; padding: 0;" title="Xóa từ khóa">&times;</button>
+          </span>
+          {% endfor %}
+          {% for kw in devops_keywords %}
+          <span id="kw-card-{{ kw.id }}" style="padding: 6px 12px; border-radius: 8px; background: #0D1527; border: 1px solid rgba(255,255,255,0.08); font-size: 12px; font-weight: 600; color: #E2E8F0; display: inline-flex; align-items: center; gap: 8px; opacity: {% if kw.is_active %}1{% else %}0.5{% endif %};">
+            <span id="kw-dot-{{ kw.id }}" onclick="toggleKeywordStatus({{ kw.id }})" style="width: 6px; height: 6px; border-radius: 50%; background-color: {% if kw.is_active %}#F59E0B{% else %}#64748B{% endif %}; cursor: pointer;" title="Nhấn để Bật/Tắt hoạt động"></span>
+            <span>{{ kw.name }}</span>
+            <button type="button" onclick="deleteKeyword({{ kw.id }}, '{{ kw.name|escapejs }}')" style="background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 14px; line-height: 1; padding: 0;" title="Xóa từ khóa">&times;</button>
+          </span>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Panel 4: Data Science & AI Keywords -->
+      <div class="dd-card-panel" style="border-left: 4px solid #EC4899;">
+        <div class="dd-panel-header" style="margin-bottom: 12px;">
+          <div>
+            <h3 style="font-size: 13px; font-weight: 700; color: #F472B6; text-transform: uppercase; margin: 0;">Data Science & AI Keywords (<span id="count-data-ai">{{ data_ai_keywords|length }}</span>)</h3>
+            <div style="font-size: 11px; color: #94A3B8; margin-top: 2px;">Trí tuệ nhân tạo, Kỹ sư Dữ liệu & Phân tích nghiệp vụ dữ liệu</div>
+          </div>
+          <span style="font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 4px; background: rgba(236,72,153,0.15); color: #F472B6; border: 1px solid rgba(236,72,153,0.3);">AI/DATA</span>
+        </div>
+        <div id="container-data_ai-keywords" style="display: flex; flex-wrap: wrap; gap: 8px;">
+          {% for kw in data_ai_keywords %}
+          <span id="kw-card-{{ kw.id }}" style="padding: 6px 12px; border-radius: 8px; background: #0D1527; border: 1px solid rgba(255,255,255,0.08); font-size: 12px; font-weight: 600; color: #E2E8F0; display: inline-flex; align-items: center; gap: 8px; opacity: {% if kw.is_active %}1{% else %}0.5{% endif %};">
+            <span id="kw-dot-{{ kw.id }}" onclick="toggleKeywordStatus({{ kw.id }})" style="width: 6px; height: 6px; border-radius: 50%; background-color: {% if kw.is_active %}#F472B6{% else %}#64748B{% endif %}; cursor: pointer;" title="Nhấn để Bật/Tắt hoạt động"></span>
+            <span>{{ kw.name }}</span>
+            <button type="button" onclick="deleteKeyword({{ kw.id }}, '{{ kw.name|escapejs }}')" style="background: none; border: none; color: #94A3B8; cursor: pointer; font-size: 14px; line-height: 1; padding: 0;" title="Xóa từ khóa">&times;</button>
+          </span>
+          {% endfor %}
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       TAB 5: VECTOR RAG
+       ========================================================================= -->
+  <div id="tab-content-pipeline" style="display: none;">
+    <div class="dd-card-panel">
+      <div class="dd-panel-header">
+        <div>
+          <h2 class="dd-panel-title">Vector trong database</h2>
+          <div class="dd-panel-subtitle">Đếm tin có embedding và tin chưa có embedding</div>
+        </div>
+        <span class="dd-kpi-badge-green">{{ vector_coverage_str }}</span>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px;">
+        <div style="background: #0D1527; border: 1px solid rgba(255,255,255,0.07); border-radius: 8px; padding: 16px;">
+          <div style="font-size: 12px; color: #94A3B8; font-weight: 600;">Tổng số Vector Đã Tạo</div>
+          <div style="font-size: 28px; font-weight: 900; color: #FFFFFF; margin: 4px 0;">{{ embedded_jobs|default_if_none:"—" }}</div>
+          <div style="font-size: 12px; color: #34D399; font-weight: 700;">Độ phủ: {{ vector_coverage_str }}</div>
+        </div>
+        <div style="background: #0D1527; border: 1px solid rgba(255,255,255,0.07); border-radius: 8px; padding: 16px;">
+          <div style="font-size: 12px; color: #94A3B8; font-weight: 600;">Tin chưa có vector</div>
+          <div style="font-size: 28px; font-weight: 900; color: #FFFFFF; margin: 4px 0;">{{ pending_vector_jobs|default_if_none:"—" }}</div>
+          <div style="font-size: 12px; color: #38BDF8; font-weight: 700;">Trên {{ total_jobs }} tin</div>
+        </div>
+        <div style="background: #0D1527; border: 1px solid rgba(255,255,255,0.07); border-radius: 8px; padding: 16px;">
+          <div style="font-size: 12px; color: #94A3B8; font-weight: 600;">Kiểu cột embedding</div>
+          <div style="font-size: 28px; font-weight: 900; color: #FFFFFF; margin: 4px 0;">{{ vector_type|default:"Chưa xác định" }}</div>
+          <div style="font-size: 12px; color: #34D399; font-weight: 700;">Theo schema database</div>
+        </div>
+      </div>
+    </div>
+  </div>
+{% endif %}

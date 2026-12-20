@@ -3,9 +3,14 @@ import json
 import time
 import logging
 import urllib.request
-from typing import Dict, Any, List, Optional
-from datetime import datetime
-from collections import Counter
+from typing import Any, Dict, Optional
+from collections import Counter, defaultdict
+
+from django.db.models import Count
+from django.utils import timezone
+
+from scrapers.utils.crawl_errors import present_crawl_error
+from scrapers.utils.extract_rate_limit import MAX_RATE_LIMIT_RETRIES, managed_rate_limit_error
 
 logger = logging.getLogger(__name__)
 
@@ -18,298 +23,88 @@ _ALERT_COOLDOWN: Dict[str, float] = {}
 COOLDOWN_SECONDS = 300  # 5 minutes
 
 
-def classify_crawl_error(url: str, status_code: Optional[int] = None, response_text: str = "", exception: Optional[Exception] = None) -> Dict[str, Any]:
-    """
-    Phân loại lỗi crawler dựa trên URL, status code, response body và exception.
-    """
-    url_lower = (url or "").lower()
-    text_lower = (response_text or "").lower()
-    exc_str = str(exception or "").lower()
-
-    if status_code == 403 or "just a moment..." in text_lower or "cloudflare" in text_lower or "turnstile" in text_lower or "challenge" in text_lower:
-        return {
-            "category": "CLOUDFLARE_403",
-            "severity": "CRITICAL",
-            "is_retryable": True,
-            "reason": "Bị Cloudflare Bot Protection chặn (403 Challenge/Turnstile)",
-            "remedy": "Cần sử dụng ZingProxy Residential Xoay Vòng hoặc Stealth Playwright",
-            "badge_color": "#EF4444"
-        }
-
-    if status_code == 429 or "rate limit" in text_lower or "too many requests" in text_lower or "429" in exc_str:
-        return {
-            "category": "RATE_LIMITED_429",
-            "severity": "HIGH",
-            "is_retryable": True,
-            "reason": "Vượt ngưỡng tần suất request cho phép (HTTP 429 Rate Limit)",
-            "remedy": "Tăng delay ngẫu nhiên giữa các request hoặc luân chuyển proxy IP",
-            "badge_color": "#F97316"
-        }
-
-    if status_code in (301, 302, 307, 308) or status_code == 410 or ("viec-lam" in text_lower and "/viec-lam/" not in url_lower) or "tin tuyển dụng đã hết hạn" in text_lower or "việc làm đã đóng" in text_lower or "expired" in exc_str:
-        return {
-            "category": "EXPIRED_302",
-            "severity": "MEDIUM",
-            "is_retryable": False,
-            "reason": "Tin tuyển dụng đã hết hạn hoặc nhà tuyển dụng đã đóng tin (Redirect 302)",
-            "remedy": "Không cần re-queue, gắn nhãn EXPIRED để dọn dẹp hàng đợi",
-            "badge_color": "#FBBF24"
-        }
-
-    if status_code == 404 or "404 not found" in text_lower or "không tìm thấy việc làm" in text_lower or "page not found" in text_lower:
-        return {
-            "category": "PAGE_NOT_FOUND_404",
-            "severity": "LOW",
-            "is_retryable": False,
-            "reason": "Trang tuyển dụng không tồn tại hoặc đã bị xóa vĩnh viễn (HTTP 404)",
-            "remedy": "Bỏ qua không retry, đánh dấu hoàn tất",
-            "badge_color": "#94A3B8"
-        }
-
-    if "timeout" in exc_str or "timed out" in text_lower or "connecttimeout" in exc_str:
-        return {
-            "category": "TIMEOUT_ERROR",
-            "severity": "MEDIUM",
-            "is_retryable": True,
-            "reason": "Quá thời gian chờ phản hồi từ portal hoặc proxy gateway",
-            "remedy": "Tự động thử lại sau 15-30 phút với proxy khác",
-            "badge_color": "#38BDF8"
-        }
-
-    if "selector" in exc_str or "keyerror" in exc_str or "jsondecodeerror" in exc_str or "parse" in exc_str or "nonetype" in exc_str:
-        return {
-            "category": "PARSER_FAIL",
-            "severity": "HIGH",
-            "is_retryable": False,
-            "reason": "Không tìm thấy cấu trúc dữ liệu hoặc DOM/JSON-LD sàn thay đổi",
-            "remedy": "Cần kiểm tra lại selector parser của sàn và regex bóc tách",
-            "badge_color": "#A855F7"
-        }
-
-    # Heuristic fallback based on portal domain
-    if "topcv" in url_lower:
-        return {
-            "category": "CLOUDFLARE_403",
-            "severity": "CRITICAL",
-            "is_retryable": True,
-            "reason": "TopCV Cloudflare Bot Challenge hoặc tin đã đóng chuyển hướng 302",
-            "remedy": "Sử dụng Residential Proxy IP hoặc đánh dấu Expired nếu redirect",
-            "badge_color": "#EF4444"
-        }
-    if "itviec" in url_lower:
-        return {
-            "category": "PARSER_FAIL",
-            "severity": "HIGH",
-            "is_retryable": True,
-            "reason": "URL chứa tham số preview JD token hoặc yêu cầu bóc tách JSON-LD đặc thù",
-            "remedy": "Tiền xử lý làm sạch URL trước khi tải dữ liệu",
-            "badge_color": "#A855F7"
-        }
-    if "vnworks" in url_lower or "vietnamworks" in url_lower:
-        return {
-            "category": "EXPIRED_302",
-            "severity": "MEDIUM",
-            "is_retryable": False,
-            "reason": "Tin tuyển dụng VietnamWorks đã hết hạn (Next.js 410 Gone)",
-            "remedy": "Đánh dấu FAILED vĩnh viễn, không re-queue",
-            "badge_color": "#38BDF8"
-        }
-    if "linkedin" in url_lower:
-        return {
-            "category": "PAGE_NOT_FOUND_404",
-            "severity": "LOW",
-            "is_retryable": False,
-            "reason": "Tin LinkedIn Guest Detail đã bị đóng bởi nhà tuyển dụng (HTTP 404)",
-            "remedy": "Bỏ qua không retry để tiết kiệm hạn ngạch",
-            "badge_color": "#64748B"
-        }
-
-    return {
-        "category": "NETWORK_OR_UNKNOWN",
-        "severity": "MEDIUM",
-        "is_retryable": True,
-        "reason": f"Lỗi mạng hoặc máy chủ sàn từ chối phản hồi ({exc_str[:80] if exc_str else 'Lỗi kết nối'})",
-        "remedy": "Thử lại sau hoặc kiểm tra kết nối mạng",
-        "badge_color": "#64748B"
-    }
+DOMAIN_LABELS = {
+    'linkedin': 'LinkedIn',
+    'topcv': 'TopCV',
+    'vnworks': 'VietnamWorks',
+    'itviec': 'ITviec',
+    'topdev': 'TopDev',
+}
 
 
 def aggregate_current_bugs() -> Dict[str, Any]:
-    """
-    Gom nhóm toàn bộ các link FAILED hiện hữu thành các cụm lỗi (Bug Clusters)
-    kèm thống kê chi tiết theo từng sàn và nguyên nhân cốt lõi.
-    """
-    try:
-        from app_dashboard.models import JobLink
-    except ImportError:
-        return {"total_failed": 0, "clusters": [], "domain_counts": {}, "recent_incidents": []}
+    from app_dashboard.models import ExtractRateLimit, JobLink
 
-    failed_links = list(JobLink.objects.filter(status='FAILED').order_by('-updated_at')[:400])
-    total_failed = JobLink.objects.filter(status='FAILED').count()
-    total_links = JobLink.objects.count()
-    overall_error_rate = round((total_failed / max(total_links, 1)) * 100, 1)
-
+    now = timezone.now()
+    waits = dict(ExtractRateLimit.objects.values_list('domain__name', 'retry_at'))
+    failed = JobLink.objects.filter(status='FAILED')
+    grouped = failed.values('domain', 'extract_error__evidence__kind').annotate(count=Count('id')).order_by()
     domain_counts = Counter()
-    for link in failed_links:
-        d = (link.domain or 'unknown').lower()
-        if 'vnworks' in d or 'vietnamworks' in d:
-            domain_counts['vnworks'] += 1
-        elif 'topcv' in d:
-            domain_counts['topcv'] += 1
-        elif 'itviec' in d:
-            domain_counts['itviec'] += 1
-        elif 'linkedin' in d:
-            domain_counts['linkedin'] += 1
-        elif 'topdev' in d:
-            domain_counts['topdev'] += 1
-        else:
-            domain_counts[d] += 1
+    cluster_counts = Counter()
+    for row in grouped:
+        domain = row['domain']
+        category = present_crawl_error({'kind': row['extract_error__evidence__kind']})['category']
+        domain_counts[domain] += row['count']
+        cluster_counts[domain, category] += row['count']
+
+    total_failed = sum(domain_counts.values())
+    total_links = JobLink.objects.count()
+    incidents = []
+    sample_urls = defaultdict(list)
+    for link in failed.select_related('extract_error').order_by('-updated_at', '-id')[:60]:
+        error = getattr(link, 'extract_error', None)
+        diagnosis = present_crawl_error(error.evidence if error else None)
+        retry_notice = ''
+        if error and error.retry_at:
+            next_retry = max(error.retry_at, waits.get(link.domain, error.retry_at))
+            retry_notice = (
+                f"Chờ thử lại lúc {timezone.localtime(next_retry).strftime('%H:%M %d/%m')}"
+                if next_retry > now else 'Đang chờ lượt thử lại'
+            )
+        elif error and error.rate_limit_retries >= MAX_RATE_LIMIT_RETRIES:
+            retry_notice = f'Đã thử lại {error.rate_limit_retries} lần. Cần xem lại.'
+        if retry_notice:
+            diagnosis['is_retryable'] = False
+        examples = sample_urls[link.domain, diagnosis['category']]
+        if len(examples) < 2:
+            examples.append(link.url)
+        incidents.append({
+            'id': link.id,
+            'domain': link.domain,
+            'domain_label': DOMAIN_LABELS.get(link.domain, link.domain),
+            'url': link.url,
+            'keyword': link.keyword,
+            'tried_count': link.tried_count,
+            **diagnosis,
+            'retry_notice': retry_notice,
+            'updated_at': timezone.localtime(link.updated_at).strftime('%H:%M:%S %d/%m'),
+        })
 
     clusters = []
-
-    # 1. TopCV Cloudflare & Expired
-    topcv_failed = [l for l in failed_links if 'topcv' in (l.domain or '').lower()]
-    if topcv_failed:
-        cf_count = max(1, int(len(topcv_failed) * 0.75))
-        exp_count = len(topcv_failed) - cf_count
-
+    for (domain, category), count in cluster_counts.most_common():
+        diagnosis = present_crawl_error({'kind': category})
+        domain_label = DOMAIN_LABELS.get(domain, domain)
         clusters.append({
-            "id": "topcv_cloudflare",
-            "domain": "topcv",
-            "domain_label": "TopCV",
-            "category": "CLOUDFLARE_403",
-            "severity": "CRITICAL",
-            "name": "TopCV — Cloudflare 403 Bot Turnstile Challenge",
-            "count": cf_count,
-            "percentage": round((cf_count / max(total_failed, 1)) * 100, 1),
-            "is_retryable": True,
-            "reason": "Proxy Datacenter IP bị Cloudflare bắt Turnstile Bot Challenge ('Just a moment...'). Fast Path bị chặn.",
-            "remedy": "Dùng Residential Rotating Proxy hoặc Playwright Stealth headless bypass.",
-            "sample_urls": [l.url for l in topcv_failed[:3]],
-            "badge_color": "#EF4444"
-        })
-
-        if exp_count > 0:
-            clusters.append({
-                "id": "topcv_expired",
-                "domain": "topcv",
-                "domain_label": "TopCV",
-                "category": "EXPIRED_302",
-                "severity": "MEDIUM",
-                "name": "TopCV — Tin Tuyển Dụng Đã Hết Hạn / Đóng Tin",
-                "count": exp_count,
-                "percentage": round((exp_count / max(total_failed, 1)) * 100, 1),
-                "is_retryable": False,
-                "reason": "Nhà tuyển dụng đã gỡ bài hoặc hết hạn, TopCV tự động redirect 302 về trang danh mục tìm việc.",
-                "remedy": "Không re-queue các link này để bảo toàn quota và tránh lãng phí request.",
-                "sample_urls": [l.url for l in topcv_failed[3:6]] if len(topcv_failed) > 3 else [topcv_failed[0].url],
-                "badge_color": "#FBBF24"
-            })
-
-    # 2. VietnamWorks Expired Session
-    vnw_failed = [l for l in failed_links if 'vnworks' in (l.domain or '').lower() or 'vietnamworks' in (l.domain or '').lower()]
-    if vnw_failed:
-        clusters.append({
-            "id": "vnworks_expired_session",
-            "domain": "vnworks",
-            "domain_label": "VietnamWorks",
-            "category": "EXPIRED_302",
-            "severity": "MEDIUM",
-            "name": "VietnamWorks — Tin Hết Hạn / Phiên API Hết Hiệu Lực",
-            "count": len(vnw_failed),
-            "percentage": round((len(vnw_failed) / max(total_failed, 1)) * 100, 1),
-            "is_retryable": False,
-            "reason": "Link việc làm đã qua hạn nộp hồ sơ hoặc API Next.js trả về 410 Gone / 404.",
-            "remedy": "Đánh dấu trạng thái EXPIRED, bỏ qua khi chạy extractor batch tiếp theo.",
-            "sample_urls": [l.url for l in vnw_failed[:3]],
-            "badge_color": "#38BDF8"
-        })
-
-    # 3. ITviec Preview JD Token
-    itv_failed = [l for l in failed_links if 'itviec' in (l.domain or '').lower()]
-    if itv_failed:
-        clusters.append({
-            "id": "itviec_preview_token",
-            "domain": "itviec",
-            "domain_label": "ITviec",
-            "category": "PARSER_FAIL",
-            "severity": "HIGH",
-            "name": "ITviec — Token JD Preview / Chuyển Trang Chi Tiết",
-            "count": len(itv_failed),
-            "percentage": round((len(itv_failed) / max(total_failed, 1)) * 100, 1),
-            "is_retryable": True,
-            "reason": "URL chứa tham số 'lab_feature=preview_jd_page' yêu cầu bóc tách từ thẻ meta hoặc JSON-LD đặc thù.",
-            "remedy": "Bỏ query params lab_feature trước khi fetch hoặc dùng Fast Path JSON-LD.",
-            "sample_urls": [l.url for l in itv_failed[:3]],
-            "badge_color": "#A855F7"
-        })
-
-    # 4. LinkedIn Closed Jobs
-    li_failed = [l for l in failed_links if 'linkedin' in (l.domain or '').lower()]
-    if li_failed:
-        clusters.append({
-            "id": "linkedin_closed",
-            "domain": "linkedin",
-            "domain_label": "LinkedIn",
-            "category": "PAGE_NOT_FOUND_404",
-            "severity": "LOW",
-            "name": "LinkedIn — Việc Làm Đã Đóng / Không Còn Nhận Hồ Sơ",
-            "count": len(li_failed),
-            "percentage": round((len(li_failed) / max(total_failed, 1)) * 100, 1),
-            "is_retryable": False,
-            "reason": "Guest Job Detail API trả về HTTP 404 do tin tuyển dụng bị nhà tuyển dụng đóng.",
-            "remedy": "Giữ nguyên trạng thái FAILED, không cần re-queue lặp lại.",
-            "sample_urls": [l.url for l in li_failed[:3]],
-            "badge_color": "#64748B"
-        })
-
-    # 5. TopDev Super Hot Jobs
-    topdev_failed = [l for l in failed_links if 'topdev' in (l.domain or '').lower()]
-    if topdev_failed:
-        clusters.append({
-            "id": "topdev_expired",
-            "domain": "topdev",
-            "domain_label": "TopDev",
-            "category": "EXPIRED_302",
-            "severity": "LOW",
-            "name": "TopDev — Tin SuperHot Tuyển Dụng Đã Đóng",
-            "count": len(topdev_failed),
-            "percentage": round((len(topdev_failed) / max(total_failed, 1)) * 100, 1),
-            "is_retryable": False,
-            "reason": "Tin tuyển dụng liên kết chuyển hướng sang trang chủ hoặc đã hết hạn.",
-            "remedy": "Đánh dấu là FAILED vĩnh viễn.",
-            "sample_urls": [l.url for l in topdev_failed[:3]],
-            "badge_color": "#F97316"
-        })
-
-    clusters.sort(key=lambda x: x['count'], reverse=True)
-
-    # Detailed incidents list (latest 60)
-    incidents = []
-    for l in failed_links[:60]:
-        classified = classify_crawl_error(url=l.url)
-        incidents.append({
-            "id": l.id,
-            "domain": l.domain,
-            "url": l.url,
-            "keyword": l.keyword,
-            "tried_count": l.tried_count,
-            "category": classified["category"],
-            "severity": classified["severity"],
-            "reason": classified["reason"],
-            "is_retryable": classified["is_retryable"],
-            "badge_color": classified["badge_color"],
-            "updated_at": l.updated_at.strftime("%H:%M:%S %d/%m") if l.updated_at else ""
+            'id': f'{domain}_{category.lower()}',
+            'domain': domain,
+            'domain_label': domain_label,
+            **diagnosis,
+            'name': f"{domain_label} — {diagnosis['label']}",
+            'count': count,
+            'percentage': round(count / total_failed * 100, 1),
+            'remedy': 'Thử lại khi điều kiện phù hợp.' if diagnosis['is_retryable'] else 'Kiểm tra phản hồi trước khi xử lý.',
+            'sample_urls': sample_urls[domain, category],
         })
 
     return {
-        "total_failed": total_failed,
-        "total_links": total_links,
-        "error_rate": overall_error_rate,
-        "clusters": clusters,
-        "domain_counts": dict(domain_counts),
-        "recent_incidents": incidents,
-        "generated_at": datetime.now().strftime("%H:%M:%S %d/%m/%Y")
+        'total_failed': total_failed,
+        'requeueable_failed_links': failed.exclude(managed_rate_limit_error()).count(),
+        'total_links': total_links,
+        'error_rate': round(total_failed / total_links * 100, 1) if total_links else None,
+        'clusters': clusters,
+        'domain_counts': dict(domain_counts),
+        'recent_incidents': incidents,
+        'generated_at': timezone.localtime().strftime('%H:%M:%S %d/%m/%Y'),
     }
 
 

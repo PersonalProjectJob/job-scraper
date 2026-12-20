@@ -3,7 +3,7 @@
 
 {% block extrastyle %}
   {{ block.super }}
-  <link rel="stylesheet" href="/static/app_dashboard/css/crawler_design_system.css">
+  <link rel="stylesheet" href="{% static 'app_dashboard/css/crawler_design_system.css' %}">
   {% include "admin/app_dashboard/includes/changelist_scroll_style.html" %}
   <style>
     .jd-kpi-grid {
@@ -116,7 +116,7 @@
 
 {% block content %}
 <div class="dd-root-wrapper" style="margin-bottom: 10px;">
-  
+
   <!-- =========================================================================
        1. TOP TOOLBAR & CONTROLS (TINH GỌN & HIỆN ĐẠI)
        ========================================================================= -->
@@ -128,24 +128,24 @@
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
         </svg>
       </div>
-      
+
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
         <h1 style="font-size: 15px; font-weight: 800; color: #FFFFFF; margin: 0; white-space: nowrap;">Kho Dữ Liệu Việc Làm</h1>
-        
+
         <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); color: #34D399; font-size: 10px; font-weight: 800;">
           <span style="width: 5px; height: 5px; border-radius: 50%; background-color: #34D399;"></span>
           STRUCTURED JD
         </span>
-        
+
         <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; background: rgba(147, 51, 234, 0.12); border: 1px solid rgba(147, 51, 234, 0.3); color: #C084FC; font-size: 10px; font-weight: 700;">
-          <span>🤖</span> DeepSeek V4 Parser
+          <span>🤖</span> {{ ai_label }}
         </span>
       </div>
     </div>
 
     <!-- Right Actions Group -->
     <div style="display: flex; align-items: center; gap: 8px;">
-      <a href="/admin/app_dashboard/joblink/?status__exact=PENDING" class="dd-btn-sky" style="padding: 6px 12px; font-size: 12px; height: 32px; text-decoration: none;" title="Xem các link đang chờ bóc tách">
+      <a href="{% url 'admin:app_dashboard_joblink_changelist' %}?status__exact=PENDING" class="dd-btn-sky" style="padding: 6px 12px; font-size: 12px; height: 32px; text-decoration: none;" title="Xem các link đang chờ bóc tách">
         <span>⚡ Xem Links Pending</span>
       </a>
 
@@ -155,7 +155,7 @@
         </svg>
       </button>
 
-      <a href="/admin/" class="dd-btn-ghost" style="padding: 6px 12px; font-size: 12px; height: 32px; text-decoration: none;">
+      <a href="{% url 'admin:index' %}" class="dd-btn-ghost" style="padding: 6px 12px; font-size: 12px; height: 32px; text-decoration: none;">
         <span>← Dashboard</span>
       </a>
     </div>
@@ -180,7 +180,7 @@
     <div class="jd-kpi-card">
       <div class="jd-kpi-title">
         <span>Mới Hôm Nay</span>
-        <span style="color: #34D399;">24h</span>
+        <span style="color: #34D399;">Hôm nay</span>
       </div>
       <div class="jd-kpi-num" style="color: #34D399;">+{{ today_jobs|default:0 }}</div>
       <div class="jd-kpi-sub">Việc làm cào hôm nay</div>
@@ -188,11 +188,11 @@
 
     <div class="jd-kpi-card">
       <div class="jd-kpi-title">
-        <span>Có Lương Cụ Thể</span>
+        <span>Tin có số liệu lương</span>
         <span style="color: #FBBF24;">Salary</span>
       </div>
       <div class="jd-kpi-num" style="color: #FBBF24;">{{ has_salary_jobs|default:0 }}</div>
-      <div class="jd-kpi-sub">Mức lương công khai</div>
+      <div class="jd-kpi-sub">Trường lương có số khác 0</div>
     </div>
 
     <div class="jd-kpi-card">
@@ -200,8 +200,8 @@
         <span>Nguồn Sàn Hoạt Động</span>
         <span style="color: #C084FC;">Portals</span>
       </div>
-      <div class="jd-kpi-num" style="color: #C084FC;">{{ active_portals|default:5 }} Sàn</div>
-      <div class="jd-kpi-sub">TopCV, VNWorks, ITviec...</div>
+      <div class="jd-kpi-num" style="color: #C084FC;">{{ active_portals }} Sàn</div>
+      <div class="jd-kpi-sub">{{ active_names|default:"—" }}</div>
     </div>
   </div>
 
@@ -209,24 +209,12 @@
        3. SEGMENTED QUICK FILTER TABS
        ========================================================================= -->
   <div class="jd-quick-tabs">
-    <a href="?" class="jd-tab-chip {% if not request.GET.q %}active{% endif %}">
+    <a href="?" class="jd-tab-chip {% if not source_domain and not request.GET.q %}active{% endif %}">
       <span>Tất Cả Việc Làm</span>
     </a>
-    <a href="?q=topcv" class="jd-tab-chip {% if 'topcv' in request.GET.q %}active{% endif %}">
-      <span style="width: 6px; height: 6px; border-radius: 50%; background: #10B981;"></span> TopCV
-    </a>
-    <a href="?q=vietnamworks" class="jd-tab-chip {% if 'vietnamworks' in request.GET.q %}active{% endif %}">
-      <span style="width: 6px; height: 6px; border-radius: 50%; background: #0284C7;"></span> VietnamWorks
-    </a>
-    <a href="?q=itviec" class="jd-tab-chip {% if 'itviec' in request.GET.q %}active{% endif %}">
-      <span style="width: 6px; height: 6px; border-radius: 50%; background: #EF4444;"></span> ITviec
-    </a>
-    <a href="?q=topdev" class="jd-tab-chip {% if 'topdev' in request.GET.q %}active{% endif %}">
-      <span style="width: 6px; height: 6px; border-radius: 50%; background: #F59E0B;"></span> TopDev
-    </a>
-    <a href="?q=linkedin" class="jd-tab-chip {% if 'linkedin' in request.GET.q %}active{% endif %}">
-      <span style="width: 6px; height: 6px; border-radius: 50%; background: #3B82F6;"></span> LinkedIn
-    </a>
+    {% for portal in portals %}
+      <a href="?portal={{ portal.name|urlencode }}" class="jd-tab-chip {% if source_domain == portal.name %}active{% endif %}">{{ portal.label }}</a>
+    {% endfor %}
   </div>
 
 </div>
@@ -239,7 +227,7 @@
      ========================================================================= -->
 <div class="jd-modal-backdrop" id="jd-modal-backdrop" onclick="closeJobDetailModal(event)">
   <div class="jd-modal-card" id="jd-modal-content" onclick="event.stopPropagation()">
-    
+
     <!-- Modal Header -->
     <div style="padding: 18px 24px; border-bottom: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; align-items: flex-start;">
       <div>
@@ -251,7 +239,7 @@
 
     <!-- Modal Body -->
     <div style="padding: 20px 24px; display: flex; flex-direction: column; gap: 16px;">
-      
+
       <!-- Key Meta Attributes Grid -->
       <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;">
         <div style="background: #111A2E; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
@@ -277,14 +265,14 @@
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
           <div style="display: flex; align-items: center; gap: 8px;">
             <span style="font-size: 16px;">🤖</span>
-            <span style="font-size: 13px; font-weight: 800; color: #C084FC;">DeepSeek V4 Smart JD Parser</span>
+            <span style="font-size: 13px; font-weight: 800; color: #C084FC;">AI Smart JD Parser</span>
           </div>
           <button onclick="analyzeJDWithAI()" id="btn-parse-jd" class="dd-btn-purple" style="padding: 4px 10px; font-size: 11px;">
             <span>Trích Xuất Kỹ Năng / Tech Stack</span>
           </button>
         </div>
         <div id="modal-jd-ai-result" style="color: #CBD5E1; font-size: 12px; line-height: 1.5;">
-          Bấm <strong>"Trích Xuất Kỹ Năng / Tech Stack"</strong> để DeepSeek V4 tự động bóc tách kỹ năng, tech stack, kinh nghiệm và quyền lợi từ JD này.
+          Bấm <strong>"Trích Xuất Kỹ Năng / Tech Stack"</strong> để AI tự động bóc tách kỹ năng, tech stack, kinh nghiệm và quyền lợi từ JD này.
         </div>
       </div>
 
@@ -320,22 +308,23 @@
 
   function openJobDetailModal(jobId) {
     showJDToast('Đang tải chi tiết việc làm...', 'success');
-    fetch(`/api/crawler/job-detail/${jobId}/`)
+    fetch("{% url 'get_job_detail_json' 0 %}".replace(/0\/$/, jobId + '/'))
       .then(res => res.json())
       .then(data => {
         if (data.success && data.data) {
           const job = data.data;
           currentJobDetail = job;
-          
+
           document.getElementById('modal-jd-title').innerText = job.title;
           document.getElementById('modal-jd-company').innerText = job.company_name;
-          document.getElementById('modal-jd-salary').innerText = job.salary;
+          document.getElementById('modal-jd-salary').innerText = /^(none|null|-)$/i.test(job.salary.trim()) ? '—' : job.salary;
           document.getElementById('modal-jd-location').innerText = job.location;
           document.getElementById('modal-jd-exp').innerText = job.experience_level;
           document.getElementById('modal-jd-deadline').innerText = job.deadline;
-          document.getElementById('modal-jd-description').innerText = job.description;
+          document.getElementById('modal-jd-description').innerText = job.description || 'Không có mô tả';
+          document.getElementById('btn-parse-jd').disabled = !job.description;
           document.getElementById('modal-jd-origin-link').href = job.job_url;
-          document.getElementById('modal-jd-ai-result').innerHTML = 'Bấm <strong>"Trích Xuất Kỹ Năng / Tech Stack"</strong> để DeepSeek V4 tự động bóc tách từ JD.';
+          document.getElementById('modal-jd-ai-result').innerHTML = 'Bấm <strong>"Trích Xuất Kỹ Năng / Tech Stack"</strong> để AI tự động bóc tách từ JD.';
 
           document.getElementById('jd-modal-backdrop').classList.add('show');
         } else {
@@ -361,12 +350,12 @@
     const aiBox = document.getElementById('modal-jd-ai-result');
     const aiBtn = document.getElementById('btn-parse-jd');
     aiBtn.disabled = true;
-    aiBox.innerHTML = '<span style="color: #C084FC;">🤖 DeepSeek V4 đang bóc tách kỹ năng và yêu cầu...</span>';
+    aiBox.innerHTML = '<span style="color: #C084FC;">🤖 AI đang bóc tách kỹ năng và yêu cầu...</span>';
 
     const formData = new FormData();
     formData.append('text', currentJobDetail.description);
 
-    fetch('/api/crawler/ai/parse-jd/', {
+    fetch("{% url 'ai_parse_jd' %}", {
       method: 'POST',
       body: formData
     })
@@ -374,32 +363,15 @@
     .then(data => {
       if (data.success && data.data) {
         const d = data.data;
-        let skills = (d.skills || []).map(s => `<span style="padding: 2px 8px; border-radius: 4px; background: rgba(56,189,248,0.15); border: 1px solid #38BDF8; color: #38BDF8; font-size: 11px; font-weight: 700;">${s}</span>`).join(' ');
-        let benefits = (d.benefits || []).map(b => `<li>${b}</li>`).join('');
-        
-        aiBox.innerHTML = `
-          <div style="margin-bottom: 8px;">
-            <div style="font-weight: 700; color: #FFFFFF; margin-bottom: 4px;">Tech Stack & Kỹ Năng Yêu Cầu:</div>
-            <div style="display: flex; gap: 6px; flex-wrap: wrap;">${skills || '<span style="color:#94A3B8;">Không có</span>'}</div>
-          </div>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px;">
-            <div>
-              <div style="font-weight: 700; color: #FFFFFF; margin-bottom: 2px;">Kinh nghiệm:</div>
-              <div style="color: #FBBF24; font-weight: 600;">${d.experience || 'N/A'}</div>
-            </div>
-            <div>
-              <div style="font-weight: 700; color: #FFFFFF; margin-bottom: 2px;">Quyền lợi chính:</div>
-              <ul style="margin: 0; padding-left: 16px; color: #34D399;">${benefits || '<li>Thoả thuận</li>'}</ul>
-            </div>
-          </div>
-        `;
+        aiBox.style.whiteSpace = 'pre-line';
+        aiBox.textContent = [d.ai_model, 'Kỹ năng · ' + (d.skills || []).join(', '),
+          'Kinh nghiệm · ' + (d.experience_level || '—'),
+          'Quyền lợi · ' + (d.benefits || []).join(', ')].join('\n');
       } else {
-        aiBox.innerHTML = `<span style="color: #FB7185;">Lỗi phân tích: ${data.error}</span>`;
+        aiBox.textContent = data.error || 'Không có kết quả';
       }
     })
-    .catch(err => {
-      aiBox.innerHTML = `<span style="color: #FB7185;">Lỗi kết nối AI: ${err.message}</span>`;
-    })
+    .catch(err => { aiBox.textContent = err.message; })
     .finally(() => {
       aiBtn.disabled = false;
     });
@@ -410,7 +382,7 @@
     if (!container) return;
     const toast = document.createElement('div');
     toast.style.cssText = `padding: 12px 18px; border-radius: 8px; font-size: 13px; font-weight: 700; color: #ffffff; box-shadow: 0 8px 24px rgba(0,0,0,0.5); display: flex; align-items: center; gap: 10px; transition: all 0.3s ease; background: ${type === 'success' ? '#059669' : '#DC2626'}; border: 1px solid rgba(255,255,255,0.2);`;
-    toast.innerHTML = `<span>${type === 'success' ? '✓' : '⚠️'}</span><span>${message}</span>`;
+    toast.textContent = message;
     container.appendChild(toast);
     setTimeout(() => {
       toast.style.opacity = '0';

@@ -3,7 +3,7 @@
 
 {% block extrastyle %}
   {{ block.super }}
-  <link rel="stylesheet" href="/static/app_dashboard/css/crawler_design_system.css">
+  <link rel="stylesheet" href="{% static 'app_dashboard/css/crawler_design_system.css' %}">
   {% include "admin/app_dashboard/includes/changelist_scroll_style.html" %}
   <style>
     .link-kpi-grid {
@@ -98,7 +98,7 @@
 
 {% block content %}
 <div class="dd-root-wrapper" style="margin-bottom: 10px;">
-  
+
   <!-- =========================================================================
        1. TOP TOOLBAR & CONTROLS (TINH GỌN & HIỆN ĐẠI)
        ========================================================================= -->
@@ -110,10 +110,10 @@
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
         </svg>
       </div>
-      
+
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
         <h1 style="font-size: 15px; font-weight: 800; color: #FFFFFF; margin: 0; white-space: nowrap;">Kho Liên Kết Việc Làm</h1>
-        
+
         <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); color: #34D399; font-size: 10px; font-weight: 800;">
           <span style="width: 5px; height: 5px; border-radius: 50%; background-color: #34D399;"></span>
           INGESTION HUB
@@ -123,16 +123,16 @@
 
     <!-- Right Actions Group -->
     <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-      <button onclick="triggerExtractAllPending()" class="dd-btn-sky" style="padding: 6px 12px; font-size: 12px; height: 32px;" title="Kích hoạt bóc tách tất cả link đang pending">
+      <button onclick="triggerExtractAllPending()" class="dd-btn-sky" style="padding: 6px 12px; font-size: 12px; height: 32px;" title="Kích hoạt một lượt bóc tách link đang chờ">
         <svg style="width: 13px; height: 13px;" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
         </svg>
-        <span>⚡ Extract All Pending ({{ pending_links }})</span>
+        <span>⚡ Chạy một lượt Extract ({{ pending_links }})</span>
       </button>
 
-      {% if failed_links > 0 %}
-      <button onclick="triggerRequeueAll()" class="dd-btn-amber" style="padding: 6px 12px; font-size: 12px; height: 32px;" title="Re-queue toàn bộ link lỗi về pending">
-        <span>🔄 Re-queue {{ failed_links }} Lỗi</span>
+      {% if requeueable_failed_links > 0 %}
+      <button onclick="triggerRequeueAll()" class="dd-btn-amber" style="padding: 6px 12px; font-size: 12px; height: 32px;" title="Đưa link đủ điều kiện vào hàng đợi">
+        <span>🔄 Re-queue {{ requeueable_failed_links }} Lỗi</span>
       </button>
       {% endif %}
 
@@ -146,7 +146,7 @@
         </svg>
       </button>
 
-      <a href="/admin/" class="dd-btn-ghost" style="padding: 6px 12px; font-size: 12px; height: 32px; text-decoration: none;">
+      <a href="{% url 'admin:index' %}" class="dd-btn-ghost" style="padding: 6px 12px; font-size: 12px; height: 32px; text-decoration: none;">
         <span>← Dashboard</span>
       </a>
     </div>
@@ -165,7 +165,7 @@
         <span style="color: #38BDF8;">Total</span>
       </div>
       <div class="link-kpi-num">{{ total_links|default:0 }}</div>
-      <div class="link-kpi-sub">URL đã quét từ 5 sàn</div>
+      <div class="link-kpi-sub">{{ portals|length }} sàn · {{ expired_links }} hết hạn</div>
     </div>
 
     <div class="link-kpi-card">
@@ -199,7 +199,7 @@
 
     <div class="link-kpi-card">
       <div class="link-kpi-title">
-        <span>Đang Xử Lý Live</span>
+        <span>Đang xử lý</span>
         <span style="color: #38BDF8;">Running</span>
       </div>
       <div class="link-kpi-num" style="color: #38BDF8;">{{ processing_links|default:0 }}</div>
@@ -228,21 +228,9 @@
 
     <span style="color: rgba(255,255,255,0.2); margin: 0 4px;">|</span>
 
-    <a href="?domain__exact=topcv" class="link-tab-chip {% if request.GET.domain__exact == 'topcv' %}active{% endif %}">
-      <span style="width: 6px; height: 6px; border-radius: 50%; background: #10B981;"></span> TopCV
-    </a>
-    <a href="?domain__exact=vnworks" class="link-tab-chip {% if request.GET.domain__exact == 'vnworks' %}active{% endif %}">
-      <span style="width: 6px; height: 6px; border-radius: 50%; background: #0284C7;"></span> VietnamWorks
-    </a>
-    <a href="?domain__exact=itviec" class="link-tab-chip {% if request.GET.domain__exact == 'itviec' %}active{% endif %}">
-      <span style="width: 6px; height: 6px; border-radius: 50%; background: #EF4444;"></span> ITviec
-    </a>
-    <a href="?domain__exact=topdev" class="link-tab-chip {% if request.GET.domain__exact == 'topdev' %}active{% endif %}">
-      <span style="width: 6px; height: 6px; border-radius: 50%; background: #F59E0B;"></span> TopDev
-    </a>
-    <a href="?domain__exact=linkedin" class="link-tab-chip {% if request.GET.domain__exact == 'linkedin' %}active{% endif %}">
-      <span style="width: 6px; height: 6px; border-radius: 50%; background: #3B82F6;"></span> LinkedIn
-    </a>
+    {% for portal in portals %}
+      <a href="?domain__exact={{ portal.name|urlencode }}" class="link-tab-chip {% if request.GET.domain__exact == portal.name %}active{% endif %}">{{ portal.label }}</a>
+    {% endfor %}
   </div>
 
 </div>
@@ -253,8 +241,8 @@
 <!-- Scripts for 1-Click Link Operations -->
 <script>
   function triggerExtractAllPending() {
-    showLinkToast('Đang kích hoạt bóc tách toàn bộ link PENDING...', 'success');
-    fetch('/api/crawler/trigger/extract/', { method: 'POST' })
+    showLinkToast('Đang kích hoạt một lượt bóc tách link PENDING...', 'success');
+    fetch("{% url 'trigger_manual_extract' %}", { method: 'POST' })
       .then(res => res.json())
       .then(data => {
         if (data.success) {
@@ -268,8 +256,8 @@
   }
 
   function triggerRequeueAll() {
-    showLinkToast('Đang re-queue toàn bộ link FAILED...', 'success');
-    fetch('/api/crawler/requeue/', { method: 'POST' })
+    showLinkToast('Đang re-queue các link đủ điều kiện...', 'success');
+    fetch("{% url 'requeue_failed_ajax' %}", { method: 'POST' })
       .then(res => res.json())
       .then(data => {
         if (data.success) {
@@ -284,7 +272,7 @@
 
   function triggerAutoFix() {
     showLinkToast('Đang quét và tối ưu cluster...', 'success');
-    fetch('/api/crawler/autofix/', { method: 'POST' })
+    fetch("{% url 'autofix_crawler_cluster' %}", { method: 'POST' })
       .then(res => res.json())
       .then(data => {
         if (data.success) {
@@ -299,7 +287,7 @@
 
   function requeueLink(linkId) {
     showLinkToast(`Đang chuyển link #${linkId} về PENDING...`, 'success');
-    fetch(`/api/crawler/requeue-link/${linkId}/`, { method: 'POST' })
+    fetch("{% url 'requeue_single_link' 0 %}".replace(/0\/$/, linkId + '/'), { method: 'POST' })
       .then(res => res.json())
       .then(data => {
         if (data.success) {
@@ -316,7 +304,7 @@
     showLinkToast(`Đang kích hoạt bóc tách cho sàn ${domain}...`, 'success');
     const formData = new FormData();
     formData.append('domain', domain);
-    fetch('/api/crawler/trigger/extract/', { method: 'POST', body: formData })
+    fetch("{% url 'trigger_manual_extract' %}", { method: 'POST', body: formData })
       .then(res => res.json())
       .then(data => {
         if (data.success) {
@@ -334,7 +322,7 @@
     if (!container) return;
     const toast = document.createElement('div');
     toast.style.cssText = `padding: 12px 18px; border-radius: 8px; font-size: 13px; font-weight: 700; color: #ffffff; box-shadow: 0 8px 24px rgba(0,0,0,0.5); display: flex; align-items: center; gap: 10px; transition: all 0.3s ease; background: ${type === 'success' ? '#059669' : '#DC2626'}; border: 1px solid rgba(255,255,255,0.2);`;
-    toast.innerHTML = `<span>${type === 'success' ? '✓' : '⚠️'}</span><span>${message}</span>`;
+    toast.textContent = message;
     container.appendChild(toast);
     setTimeout(() => {
       toast.style.opacity = '0';

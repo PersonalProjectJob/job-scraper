@@ -3,7 +3,7 @@
 
 {% block extrastyle %}
   {{ block.super }}
-  <link rel="stylesheet" href="/static/app_dashboard/css/crawler_design_system.css">
+  <link rel="stylesheet" href="{% static 'app_dashboard/css/crawler_design_system.css' %}">
   <style>
     /* Log Console Specific Overrides */
     .log-kpi-grid {
@@ -121,7 +121,7 @@
 
 {% block content %}
 <div class="dd-root-wrapper" style="margin-bottom: 20px;">
-  
+
   <!-- =========================================================================
        1. TOP TOOLBAR & CONTROLS (TINH GỌN & HIỆN ĐẠI)
        ========================================================================= -->
@@ -133,24 +133,24 @@
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
         </svg>
       </div>
-      
+
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
         <h1 style="font-size: 15px; font-weight: 800; color: #FFFFFF; margin: 0; white-space: nowrap;">Nhật Ký Chạy Logs</h1>
-        
+
         <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); color: #34D399; font-size: 10px; font-weight: 800; letter-spacing: 0.04em;">
           <span style="width: 5px; height: 5px; border-radius: 50%; background-color: #34D399;"></span>
-          LIVE
+          {{ total_today_runs }} lượt hôm nay
         </span>
-        
+
         <span style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 12px; background: rgba(147, 51, 234, 0.12); border: 1px solid rgba(147, 51, 234, 0.3); color: #C084FC; font-size: 10px; font-weight: 700;">
-          <span>🤖</span> DeepSeek V4
+          {{ ai_label }}
         </span>
       </div>
     </div>
 
     <!-- Right Actions Group -->
     <div style="display: flex; align-items: center; gap: 8px;">
-      <button onclick="triggerDeepSeekBatchDiagnose()" class="dd-btn-purple" style="padding: 6px 12px; font-size: 12px; height: 32px;" title="Dùng DeepSeek V4 chẩn đoán lỗi">
+      <button onclick="triggerDeepSeekBatchDiagnose()" class="dd-btn-purple" style="padding: 6px 12px; font-size: 12px; height: 32px;" title="Dùng AI chẩn đoán lỗi">
         <span>🤖 AI Chẩn Đoán</span>
       </button>
 
@@ -188,7 +188,7 @@
         </svg>
       </button>
 
-      <a href="/admin/" class="dd-btn-ghost" style="padding: 6px 12px; font-size: 12px; height: 32px; text-decoration: none;" title="Quay lại Trung Tâm Điều Hành">
+      <a href="{% url 'admin:index' %}" class="dd-btn-ghost" style="padding: 6px 12px; font-size: 12px; height: 32px; text-decoration: none;" title="Quay lại Trung Tâm Điều Hành">
         <span>← Dashboard</span>
       </a>
     </div>
@@ -204,7 +204,7 @@
     <div class="log-kpi-card">
       <div class="log-kpi-title">
         <span>Lượt Chạy Hôm Nay</span>
-        <span style="color: #38BDF8;">24h</span>
+        <span style="color: #38BDF8;">Hôm nay</span>
       </div>
       <div class="log-kpi-num">{{ total_today_runs|default:0 }}</div>
       <div class="log-kpi-sub">Tổng phiên thực thi</div>
@@ -215,8 +215,8 @@
         <span>Tỷ Lệ Thành Công</span>
         <span style="color: #34D399;">Pass Rate</span>
       </div>
-      <div class="log-kpi-num" style="color: #34D399;">{{ success_rate|default:"100.0" }}%</div>
-      <div class="log-kpi-sub">Phiên cào hoàn tất OK</div>
+      <div class="log-kpi-num" style="color: #34D399;">{{ success_rate }}</div>
+      <div class="log-kpi-sub">SUCCESS / lượt hôm nay</div>
     </div>
 
     <div class="log-kpi-card" style="{% if failed_today_runs > 0 %}border-color: rgba(244,63,94,0.4); background: rgba(244,63,94,0.06);{% endif %}">
@@ -232,11 +232,11 @@
 
     <div class="log-kpi-card">
       <div class="log-kpi-title">
-        <span>Đang Chạy Live</span>
-        <span style="color: #38BDF8;">Active</span>
+        <span>Log chưa kết thúc</span>
+        <span style="color: #38BDF8;">STARTED</span>
       </div>
       <div class="log-kpi-num" style="color: #38BDF8;">{{ running_now_runs|default:0 }}</div>
-      <div class="log-kpi-sub">Tiến trình worker ngầm</div>
+      <div class="log-kpi-sub">Trạng thái STARTED hôm nay</div>
     </div>
 
     <div class="log-kpi-card">
@@ -261,7 +261,7 @@
       {% if failed_today_runs > 0 %}<span style="padding: 1px 6px; border-radius: 10px; background: #F43F5E; color: #FFF; font-size: 10px;">{{ failed_today_runs }}</span>{% endif %}
     </a>
     <a href="?status__exact=STARTED" class="log-tab-chip {% if request.GET.status__exact == 'STARTED' %}active{% endif %}">
-      <span>⏳ Đang Chạy (RUNNING)</span>
+      <span>⏳ Chưa kết thúc (STARTED)</span>
       {% if running_now_runs > 0 %}<span style="padding: 1px 6px; border-radius: 10px; background: #0EA5E9; color: #FFF; font-size: 10px;">{{ running_now_runs }}</span>{% endif %}
     </a>
     <a href="?mode__exact=EXTRACT" class="log-tab-chip {% if request.GET.mode__exact == 'EXTRACT' %}active{% endif %}">
@@ -273,21 +273,9 @@
 
     <span style="color: rgba(255,255,255,0.2); margin: 0 4px;">|</span>
 
-    <a href="?domain__exact=topcv" class="log-tab-chip {% if request.GET.domain__exact == 'topcv' %}active{% endif %}">
-      <span style="width: 6px; height: 6px; border-radius: 50%; background: #10B981;"></span> TopCV
-    </a>
-    <a href="?domain__exact=vnworks" class="log-tab-chip {% if request.GET.domain__exact == 'vnworks' %}active{% endif %}">
-      <span style="width: 6px; height: 6px; border-radius: 50%; background: #0284C7;"></span> VietnamWorks
-    </a>
-    <a href="?domain__exact=itviec" class="log-tab-chip {% if request.GET.domain__exact == 'itviec' %}active{% endif %}">
-      <span style="width: 6px; height: 6px; border-radius: 50%; background: #EF4444;"></span> ITviec
-    </a>
-    <a href="?domain__exact=topdev" class="log-tab-chip {% if request.GET.domain__exact == 'topdev' %}active{% endif %}">
-      <span style="width: 6px; height: 6px; border-radius: 50%; background: #F59E0B;"></span> TopDev
-    </a>
-    <a href="?domain__exact=linkedin" class="log-tab-chip {% if request.GET.domain__exact == 'linkedin' %}active{% endif %}">
-      <span style="width: 6px; height: 6px; border-radius: 50%; background: #3B82F6;"></span> LinkedIn
-    </a>
+    {% for portal in portals %}
+      <a href="?domain__exact={{ portal.name|urlencode }}" class="log-tab-chip {% if request.GET.domain__exact == portal.name %}active{% endif %}">{{ portal.label }}</a>
+    {% endfor %}
   </div>
 
 </div>
@@ -300,7 +288,7 @@
      ========================================================================= -->
 <div class="log-modal-backdrop" id="log-modal-backdrop" onclick="closeLogModal(event)">
   <div class="log-modal-card" id="log-modal-content" onclick="event.stopPropagation()">
-    
+
     <!-- Modal Header -->
     <div style="padding: 18px 24px; border-bottom: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; align-items: center;">
       <div style="display: flex; align-items: center; gap: 10px;">
@@ -315,7 +303,7 @@
 
     <!-- Modal Body -->
     <div style="padding: 20px 24px; display: flex; flex-direction: column; gap: 16px;">
-      
+
       <!-- Meta Information Grid -->
       <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;">
         <div style="background: #111A2E; padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
@@ -350,14 +338,14 @@
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
           <div style="display: flex; align-items: center; gap: 8px;">
             <span style="font-size: 16px;">🤖</span>
-            <span style="font-size: 13px; font-weight: 800; color: #C084FC;">DeepSeek V4 AI Phân Tích & Hướng Khắc Phục</span>
+            <span style="font-size: 13px; font-weight: 800; color: #C084FC;">AI Phân Tích & Hướng Khắc Phục</span>
           </div>
           <button onclick="analyzeErrorWithDeepSeek()" id="btn-modal-ai" class="dd-btn-purple" style="padding: 4px 10px; font-size: 11px;">
             <span>Chẩn Đoán Bằng AI</span>
           </button>
         </div>
         <div id="modal-ai-result" style="color: #CBD5E1; font-size: 12px; line-height: 1.5;">
-          Bấm <strong>"Chẩn Đoán Bằng AI"</strong> để DeepSeek V4 đọc stacktrace lỗi trên và gợi ý cách xử lý ngay lập tức.
+          Bấm <strong>"Chẩn Đoán Bằng AI"</strong> để AI đọc stacktrace lỗi trên và gợi ý cách xử lý ngay lập tức.
         </div>
       </div>
 
@@ -384,14 +372,15 @@
 
   function openLogModal(id, domain, mode, date, duration, errorText) {
     currentModalLog = { id, domain, mode, date, duration, errorText };
-    
+    document.getElementById('btn-modal-retry').hidden = !id;
+
     document.getElementById('modal-log-subtitle').innerText = `Phiên chạy #${id} • ${domain.toUpperCase()} (${mode})`;
     document.getElementById('modal-domain').innerText = domain.toUpperCase();
     document.getElementById('modal-mode').innerText = mode;
     document.getElementById('modal-date').innerText = date;
     document.getElementById('modal-duration').innerText = duration;
     document.getElementById('modal-error-text').innerText = errorText || 'Không có stacktrace lỗi cụ thể.';
-    document.getElementById('modal-ai-result').innerHTML = 'Bấm <strong>"Chẩn Đoán Bằng AI"</strong> để DeepSeek V4 phân tích lỗi này.';
+    document.getElementById('modal-ai-result').innerHTML = 'Bấm <strong>"Chẩn Đoán Bằng AI"</strong> để AI phân tích lỗi này.';
 
     document.getElementById('log-modal-backdrop').classList.add('show');
   }
@@ -411,43 +400,30 @@
     const aiBox = document.getElementById('modal-ai-result');
     const aiBtn = document.getElementById('btn-modal-ai');
     aiBtn.disabled = true;
-    aiBox.innerHTML = '<span style="color: #C084FC;">🤖 DeepSeek V4 đang phân tích stacktrace...</span>';
+    aiBox.innerHTML = '<span style="color: #C084FC;">🤖 AI đang phân tích stacktrace...</span>';
 
-    const err = currentModalLog.errorText;
-    const fakeLog = [{ domain: currentModalLog.domain, mode: currentModalLog.mode, error_message: err, status: 'FAILED' }];
-
-    fetch('/api/crawler/ai/diagnose/', {
-      method: 'POST'
-    })
-    .then(res => res.json())
-    .then(data => {
-      if (data.success && data.data) {
-        const d = data.data;
-        let recs = (d.recommendations || []).map(r => `<li>${r}</li>`).join('');
-        let causes = (d.root_causes || []).map(c => `<li>${c}</li>`).join('');
-        aiBox.innerHTML = `
-          <div style="font-weight: 700; color: #FFFFFF; margin-bottom: 4px;">Nguyên nhân cốt lõi:</div>
-          <ul style="margin: 0 0 8px 16px; padding: 0; color: #FB7185;">${causes || '<li>Lỗi timeout mạng hoặc selector bị lệch.</li>'}</ul>
-          <div style="font-weight: 700; color: #FFFFFF; margin-bottom: 4px;">Đề xuất hành động:</div>
-          <ul style="margin: 0 0 4px 16px; padding: 0; color: #38BDF8;">${recs || '<li>Bấm Auto-Fix để dọn dẹp và thử lại.</li>'}</ul>
-        `;
-      } else {
-        aiBox.innerHTML = `<span style="color: #FB7185;">Lỗi phân tích: ${data.error}</span>`;
-      }
-    })
-    .catch(err => {
-      aiBox.innerHTML = `<span style="color: #FB7185;">Lỗi kết nối AI: ${err.message}</span>`;
-    })
-    .finally(() => {
-      aiBtn.disabled = false;
-    });
+    const selected = currentModalLog;
+    const body = new URLSearchParams();
+    if (selected.id) body.set('log_id', selected.id);
+    fetch("{% url 'ai_diagnose_logs' %}", {method: 'POST', body})
+      .then(res => res.json())
+      .then(result => {
+        if (selected !== currentModalLog) return;
+        if (!result.success) throw new Error(result.error);
+        const d = result.data;
+        aiBox.style.whiteSpace = 'pre-line';
+        aiBox.textContent = [d.ai_model, d.summary, ...(d.root_causes || []),
+          ...(d.recommendations || [])].join('\n');
+      })
+      .catch(err => { if (selected === currentModalLog) aiBox.textContent = err.message; })
+      .finally(() => { aiBtn.disabled = false; });
   }
 
   function triggerRetryDomain() {
-    if (!currentModalLog.mode || !currentModalLog.domain) return;
+    if (!currentModalLog.id || !currentModalLog.mode || !currentModalLog.domain) return;
     const mode = currentModalLog.mode.toLowerCase();
-    const endpoint = mode === 'harvest' ? '/api/crawler/trigger/harvest/' : '/api/crawler/trigger/extract/';
-    
+    const endpoint = mode === 'harvest' ? "{% url 'trigger_manual_harvest' %}" : "{% url 'trigger_manual_extract' %}";
+
     const formData = new FormData();
     formData.append('domain', currentModalLog.domain);
 
@@ -468,24 +444,14 @@
   }
 
   function triggerDeepSeekBatchDiagnose() {
-    showLogToast('DeepSeek V4 đang phân tích toàn bộ lỗi hôm nay...', 'success');
-    fetch('/api/crawler/ai/diagnose/', { method: 'POST' })
-      .then(res => res.json())
-      .then(data => {
-        if (data.success && data.data) {
-          openLogModal(
-            'TODAY', 'ALL DOMAINS', 'CLUSTER', '2026-08-28', 'Realtime',
-            (data.data.root_causes || []).join('\n')
-          );
-          analyzeErrorWithDeepSeek();
-        }
-      })
-      .catch(err => showLogToast(err.message, 'error'));
+    openLogModal('', 'Tất cả sàn', 'Tối đa 15 log mới nhất', '—', '—', 'Phân tích nhật ký gần nhất');
+    document.getElementById('modal-log-subtitle').textContent = 'Tổng hợp nhật ký';
+    analyzeErrorWithDeepSeek();
   }
 
   function triggerAutoFixCluster() {
     showLogToast('Đang quét và sửa lỗi cluster...', 'success');
-    fetch('/api/crawler/autofix/', { method: 'POST' })
+    fetch("{% url 'autofix_crawler_cluster' %}", { method: 'POST' })
       .then(res => res.json())
       .then(data => {
         if (data.success) {
@@ -503,7 +469,7 @@
     if (!container) return;
     const toast = document.createElement('div');
     toast.style.cssText = `padding: 12px 18px; border-radius: 8px; font-size: 13px; font-weight: 700; color: #ffffff; box-shadow: 0 8px 24px rgba(0,0,0,0.5); display: flex; align-items: center; gap: 10px; transition: all 0.3s ease; background: ${type === 'success' ? '#059669' : '#DC2626'}; border: 1px solid rgba(255,255,255,0.2);`;
-    toast.innerHTML = `<span>${type === 'success' ? '✓' : '⚠️'}</span><span>${message}</span>`;
+    toast.textContent = message;
     container.appendChild(toast);
     setTimeout(() => {
       toast.style.opacity = '0';

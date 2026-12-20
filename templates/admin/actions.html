@@ -1,5 +1,6 @@
 {% load i18n %}
-<div class="actions dashboard-delete-actions">
+<div class="actions flex items-center gap-3 p-3 rounded-default bg-base-900 text-white" x-data="{action: '', selectAcross: 0}">
+  <span class="action-counter" data-actions-icnt="{{ cl.result_list|length }}" aria-live="polite"></span>
   {% for field in action_form %} {% if field.name == "action" %}
   <input type="hidden" name="action" value="delete_selected" />
   {% else %} {{ field }} {% endif %} {% endfor %}
@@ -8,9 +9,13 @@
     {% translate "Select at least one item before deleting." %}
   </div>
 
+  {% if cl.formset and cl.result_count %}
+    {# Enter in an editable cell must save the row. The visible Save button is in the footer. #}
+    <button type="submit" name="_save" hidden></button>
+  {% endif %}
   <button
     type="submit"
-    class="button deletelink dashboard-delete-button"
+    class="dashboard-delete-button bg-red-600 cursor-pointer font-medium px-3 py-2 rounded-default text-white hover:bg-red-700"
     name="index"
     value="{{ action_index|default:0 }}"
     data-dashboard-delete-action="true"

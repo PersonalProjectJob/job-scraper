@@ -1,3 +1,4 @@
+import re
 from datetime import date
 from urllib.parse import urlsplit, urlunsplit
 
@@ -7,6 +8,10 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.utils import timezone
 from django.utils.html import format_html
+from django.db.models import Count, Q, Sum
+from scrapers.utils.extract_rate_limit import managed_rate_limit_error
+from scrapers.utils.ai_helper import DEEPSEEK_MODEL, is_deepseek_configured
+from .dashboard import DOMAIN_STYLE, percentage
 from unfold.admin import ModelAdmin
 
 from .models import TargetDomain, Keyword, ProxyConfig, DomainRunLog, JobLink, JobDetail
@@ -20,9 +25,10 @@ for model in (get_user_model(), Group):
 
 class DashboardModelAdmin(ModelAdmin):
     change_list_template = 'admin/app_dashboard/change_list_scroll.html'
-    actions_on_top = False
-    actions_on_bottom = True
-    actions_selection_counter = False
+    # Unfold binds actions inside the result list, not in the separate pagination footer.
+    actions_on_top = True
+    actions_on_bottom = False
+    actions_selection_counter = True
     list_horizontal_scrollbar_top = True
     list_fullwidth = True
 
@@ -79,8 +85,13 @@ class DateRangeFilterAdmin(DashboardModelAdmin):
         request.GET = cleaned_get
 
         extra_context = extra_context or {}
+        source = DomainRunLog if self.model is DomainRunLog else JobLink
+        names = source.objects.order_by('domain').values_list('domain', flat=True).distinct()
         extra_context.update(
             {
+                'source_domain': request.GET.get('portal', ''),
+                'portals': [{'name': n, 'label': DOMAIN_STYLE.get(n.lower(), (n,))[0]} for n in names],
+                'ai_label': DEEPSEEK_MODEL if is_deepseek_configured() else 'Chưa cấu hình AI',
                 'date_from': raw_date_from,
                 'date_to': raw_date_to,
                 'date_from_param': self.date_from_param,
@@ -178,22 +189,19 @@ class DomainRunLogAdmin(DateRangeFilterAdmin):
     def changelist_view(self, request, extra_context=None):
         today = timezone.localdate()
         today_logs = DomainRunLog.objects.filter(run_date=today)
-        total_today_runs = today_logs.count()
-        success_today_runs = today_logs.filter(status='SUCCESS').count()
-        failed_today_runs = today_logs.filter(status='FAILED').count()
-        running_now_runs = today_logs.filter(status='STARTED').count()
-        
-        success_rate = round((success_today_runs / total_today_runs * 100), 1) if total_today_runs > 0 else 100.0
-        from django.db.models import Sum
-        total_today_items = today_logs.aggregate(s=Sum('items_count'))['s'] or 0
-
+        counts = today_logs.aggregate(
+            total=Count('pk'), success=Count('pk', filter=Q(status='SUCCESS')),
+            failed=Count('pk', filter=Q(status='FAILED')), started=Count('pk', filter=Q(status='STARTED')),
+            items=Sum('items_count', default=0),
+        )
+        rate = percentage(counts['success'], counts['total'])
         extra_context = extra_context or {}
         extra_context.update({
-            'total_today_runs': total_today_runs,
-            'success_rate': success_rate,
-            'failed_today_runs': failed_today_runs,
-            'running_now_runs': running_now_runs,
-            'total_today_items': total_today_items,
+            'total_today_runs': counts['total'],
+            'success_rate': f'{rate}%' if rate is not None else '—',
+            'failed_today_runs': counts['failed'],
+            'running_now_runs': counts['started'],
+            'total_today_items': counts['items'],
             'active_tab': request.GET.get('status', request.GET.get('mode', 'all')),
         })
         return super().changelist_view(request, extra_context=extra_context)
@@ -230,6 +238,8 @@ class DomainRunLogAdmin(DateRangeFilterAdmin):
 
     @admin.display(description='Trạng Thái', ordering='status')
     def display_status_badge(self, obj):
+        if obj.status == 'EXPIRED':
+            return format_html('<span class="dd-status-badge-idle">{}</span>', obj.status)
         if obj.status == 'SUCCESS':
             return format_html(
                 '<span style="display:inline-flex; align-items:center; gap:5px; padding:3px 10px; border-radius:20px; background:rgba(16, 185, 129, 0.15); border:1px solid #10B981; color:#34D399; font-size:11px; font-weight:700; box-shadow: 0 0 10px rgba(16, 185, 129, 0.2);">'
@@ -238,7 +248,7 @@ class DomainRunLogAdmin(DateRangeFilterAdmin):
         elif obj.status == 'STARTED':
             return format_html(
                 '<span style="display:inline-flex; align-items:center; gap:5px; padding:3px 10px; border-radius:20px; background:rgba(14, 165, 233, 0.15); border:1px solid #0EA5E9; color:#38BDF8; font-size:11px; font-weight:700; box-shadow: 0 0 10px rgba(14, 165, 233, 0.3);">'
-                '<span style="display:inline-block; animation: spin 1.2s linear infinite;">⏳</span> RUNNING</span>'
+                '<span style="display:inline-block; animation: spin 1.2s linear infinite;">⏳</span> STARTED</span>'
             )
         else:
             return format_html(
@@ -246,10 +256,10 @@ class DomainRunLogAdmin(DateRangeFilterAdmin):
                 '<span>⚠️</span> FAILED</span>'
             )
 
-    @admin.display(description='Lượt Hôm Nay')
+    @admin.display(description='Lượt trong ngày')
     def display_daily_runs(self, obj):
         return format_html(
-            '<span title="Lượt thứ {} trên định mức {} lượt cấu hình cho ngày hôm nay" style="font-family:monospace; font-weight:700; color:#CBD5E1; font-size:12px; cursor:help;">{}/{}</span>',
+            '<span title="Lượt thứ {} trên định mức {} lượt cấu hình trong ngày ghi nhận" style="font-family:monospace; font-weight:700; color:#CBD5E1; font-size:12px; cursor:help;">{}/{}</span>',
             obj.run_number, obj.configured_runs, obj.run_number, obj.configured_runs
         )
 
@@ -281,14 +291,16 @@ class DomainRunLogAdmin(DateRangeFilterAdmin):
     def display_error_tracker(self, obj):
         if obj.status == 'FAILED' or obj.error_message:
             short_err = (obj.error_message or 'Lỗi không xác định')[:45] + ('...' if len(obj.error_message or '') > 45 else '')
-            clean_err = (obj.error_message or '').replace('`', "'").replace('\\', '\\\\')
             return format_html(
-                '<button type="button" class="dd-btn-inspect-error" onclick="openLogModal(\'{}\', \'{}\', \'{}\', \'{}\', \'{}\', `{}`)" style="display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:6px; background:rgba(244,63,94,0.15); border:1px solid rgba(244,63,94,0.4); color:#FB7185; font-size:11px; font-weight:700; cursor:pointer;" title="Bấm để xem full stacktrace và dùng DeepSeek V4 phân tích">'
+                '<button type="button" class="dd-btn-inspect-error" data-log="{}" data-domain="{}" data-mode="{}" '
+                'data-date="{}" data-duration="{}" data-error="{}" '
+                'onclick="openLogModal(this.dataset.log, this.dataset.domain, this.dataset.mode, this.dataset.date, this.dataset.duration, this.dataset.error)" '
+                'style="color:#FB7185;cursor:pointer" title="Xem chi tiết lỗi">'
                 '<span>⚠️</span> <span>{}</span>'
                 '</button>',
-                obj.id, obj.domain, obj.mode, obj.run_date, obj.duration_display, clean_err, short_err
+                obj.id, obj.domain, obj.mode, obj.run_date, obj.duration_display, obj.error_message, short_err
             )
-        return format_html('<span style="color:#10B981; font-size:11px; font-weight:600;">✓ Sạch sẽ (0 lỗi)</span>')
+        return 'Không ghi nhận lỗi' if obj.status == 'SUCCESS' else '—'
 
     def has_add_permission(self, request):
         return False
@@ -311,6 +323,9 @@ class JobLinkAdmin(DateRangeFilterAdmin):
     )
     list_filter = ('status', 'domain', 'keyword')
     search_fields = ('url', 'keyword')
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(managed_retry=managed_rate_limit_error())
+
     date_field = 'created_at'
     search_placeholder = 'Tìm kiếm URL hoặc từ khóa...'
     date_filter_label = 'Ngày tạo'
@@ -325,6 +340,8 @@ class JobLinkAdmin(DateRangeFilterAdmin):
         extra_context = extra_context or {}
         extra_context.update({
             'total_links': total_links,
+            'expired_links': JobLink.objects.filter(status='EXPIRED').count(),
+            'requeueable_failed_links': JobLink.objects.filter(status='FAILED').exclude(managed_rate_limit_error()).count(),
             'success_links': success_links,
             'pending_links': pending_links,
             'failed_links': failed_links,
@@ -369,6 +386,8 @@ class JobLinkAdmin(DateRangeFilterAdmin):
 
     @admin.display(description='Trạng Thái', ordering='status')
     def display_status_badge(self, obj):
+        if obj.status == 'EXPIRED':
+            return format_html('<span class="dd-status-badge-idle">{}</span>', obj.status)
         if obj.status == 'SUCCESS':
             return format_html(
                 '<span style="display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:12px; background:rgba(16, 185, 129, 0.15); border:1px solid #10B981; color:#34D399; font-size:11px; font-weight:700;">'
@@ -382,7 +401,7 @@ class JobLinkAdmin(DateRangeFilterAdmin):
         elif obj.status == 'PROCESSING':
             return format_html(
                 '<span class="dd-pulse-badge" style="display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:12px; background:rgba(14, 165, 233, 0.15); border:1px solid #0EA5E9; color:#38BDF8; font-size:11px; font-weight:700;">'
-                '<span style="display:inline-block; animation: spin 1.2s linear infinite;">⏳</span> RUNNING</span>'
+                '<span style="display:inline-block; animation: spin 1.2s linear infinite;">⏳</span> PROCESSING</span>'
             )
         else:
             return format_html(
@@ -407,6 +426,8 @@ class JobLinkAdmin(DateRangeFilterAdmin):
 
     @admin.display(description='Hành Động')
     def display_actions(self, obj):
+        if obj.status == 'FAILED' and getattr(obj, 'managed_retry', False):
+            return 'Không cho chạy lại thủ công'
         if obj.status == 'FAILED':
             return format_html(
                 '<button type="button" onclick="requeueLink({})" class="dd-mini-btn-amber" style="cursor:pointer; padding:3px 8px; font-size:11px; border-radius:6px; background:rgba(245,158,11,0.15); border:1px solid #F59E0B; color:#FBBF24; font-weight:700;">'
@@ -416,7 +437,7 @@ class JobLinkAdmin(DateRangeFilterAdmin):
             )
         elif obj.status == 'PENDING':
             return format_html(
-                '<button type="button" onclick="triggerManualExtractDomain(\'{}\')" class="dd-mini-btn-sky" style="cursor:pointer; padding:3px 8px; font-size:11px; border-radius:6px; background:rgba(14,165,233,0.15); border:1px solid #0EA5E9; color:#38BDF8; font-weight:700;">'
+                '<button type="button" data-domain="{}" onclick="triggerManualExtractDomain(this.dataset.domain)" class="dd-mini-btn-sky" style="cursor:pointer; padding:3px 8px; font-size:11px; border-radius:6px; background:rgba(14,165,233,0.15); border:1px solid #0EA5E9; color:#38BDF8; font-weight:700;">'
                 '⚡ Extract'
                 '</button>',
                 obj.domain
@@ -426,6 +447,20 @@ class JobLinkAdmin(DateRangeFilterAdmin):
                 '<span style="color:#10B981; font-size:11px; font-weight:600;">✓ Hoàn tất</span>'
             )
         return format_html('<span style="color:#64748B; font-size:11px;">--</span>')
+
+
+class JobPortalFilter(admin.SimpleListFilter):
+    title = 'Nguồn tin'
+    parameter_name = 'portal'
+
+    def lookups(self, request, model_admin):
+        return [(n, DOMAIN_STYLE.get(n.lower(), (n,))[0])
+                for n in JobLink.objects.order_by('domain').values_list('domain', flat=True).distinct()]
+
+    def queryset(self, request, queryset):
+        if self.value():
+            return queryset.filter(job_url__in=JobLink.objects.filter(domain=self.value()).values('url'))
+        return queryset
 
 
 @admin.register(JobDetail)
@@ -440,6 +475,7 @@ class JobDetailAdmin(DateRangeFilterAdmin):
         'display_inspect_btn',
     )
     search_fields = ('title', 'company_name', 'location', 'job_url')
+    list_filter = (JobPortalFilter,)
     date_field = 'scraped_at'
     search_placeholder = 'Tìm tiêu đề, công ty, địa điểm hoặc URL...'
     date_filter_label = 'Ngày cào'
@@ -448,14 +484,16 @@ class JobDetailAdmin(DateRangeFilterAdmin):
         today = timezone.localdate()
         total_jobs = JobDetail.objects.count()
         today_jobs = JobDetail.objects.filter(scraped_at__date=today).count()
-        has_salary_jobs = JobDetail.objects.exclude(salary__in=['', 'Thoả thuận', 'Thỏa thuận', 'Thương lượng', None]).count()
+        has_salary_jobs = JobDetail.objects.filter(salary__regex=r'[1-9]').count()
+        active = list(TargetDomain.objects.filter(is_active=True).order_by('name').values_list('name', flat=True))
 
         extra_context = extra_context or {}
         extra_context.update({
             'total_jobs': total_jobs,
             'today_jobs': today_jobs,
             'has_salary_jobs': has_salary_jobs,
-            'active_portals': 5,
+            'active_portals': len(active),
+            'active_names': ', '.join(active),
         })
         return super().changelist_view(request, extra_context=extra_context)
 
@@ -484,8 +522,10 @@ class JobDetailAdmin(DateRangeFilterAdmin):
     @admin.display(description='Mức Lương', ordering='salary')
     def display_salary_badge(self, obj):
         sal = (obj.salary or '').strip()
-        if not sal or sal in ['Thoả thuận', 'Thỏa thuận', 'Thương lượng']:
-            return format_html('<span style="color:#64748B; font-size:11px; font-weight:600; white-space:nowrap;">Thoả thuận</span>')
+        if sal.casefold() in ('', '-', 'none', 'null', 'n/a'):
+            return '—'
+        if not re.search('[1-9]', sal):
+            return format_html('<span style="color:#94A3B8;">{}</span>', sal)
         return format_html(
             '<span style="padding:2px 8px; border-radius:6px; background:rgba(16,185,129,0.15); border:1px solid #10B981; color:#34D399; font-size:11px; font-weight:800; white-space:nowrap; display:inline-block;">{}</span>',
             sal
@@ -506,7 +546,7 @@ class JobDetailAdmin(DateRangeFilterAdmin):
     @admin.display(description='Xem JD')
     def display_inspect_btn(self, obj):
         return format_html(
-            '<button type="button" onclick="openJobDetailModal({})" class="dd-btn-purple" style="padding:3px 8px; font-size:11px; height:24px; border-radius:6px; cursor:pointer; white-space:nowrap;" title="Đọc toàn văn JD và dùng DeepSeek V4 phân tích kỹ năng">'
+            '<button type="button" onclick="openJobDetailModal({})" class="dd-btn-purple" style="padding:3px 8px; font-size:11px; height:24px; border-radius:6px; cursor:pointer; white-space:nowrap;" title="Đọc toàn văn JD và dùng AI phân tích kỹ năng">'
             '<span>🔍 Đọc JD</span>'
             '</button>',
             obj.id

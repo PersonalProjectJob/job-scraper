@@ -72,6 +72,8 @@ class BaseExtractor(abc.ABC):
         self.batch_claimed_at: datetime | None = None
         self.batch_claim_file: Path | None = None
         self._batch_errors: dict[int, dict] = {}
+        self.http_route = None
+        self.browser_route = 'proxy' if self.proxy_configuration else 'direct'
         self._claimed_links: dict[int, JobLink] = {}
         self._requested_links: set[int] = set()
         self._rate_limit_configured = domain in RATE_LIMIT_DOMAINS
@@ -126,9 +128,11 @@ class BaseExtractor(abc.ABC):
     async def get_domain_proxy_url(self) -> str | None:
         try:
             urls = await sync_to_async(_fetch_proxy_urls_safely)(self.domain)
-            return urls[0] if urls else None
         except Exception:
-            return None
+            logger.warning('Unable to read proxy configuration for %s', self.domain)
+            urls = []
+        self.http_route = 'proxy' if urls else 'direct'
+        return urls[0] if urls else None
 
     async def pace_request(self, link_id: int) -> None:
         if self._rate_limit_configured:
@@ -287,7 +291,7 @@ class BaseExtractor(abc.ABC):
                         return
                 except Exception as e:
                     if link_id:
-                        self.note_failure(link_id, 'parse', http_status=http_status, kind='PARSER_FAIL')
+                        self.note_failure(link_id, 'parse', http_status=http_status, kind='PARSER_FAIL', route=self.browser_route)
                     logger.warning(
                         f"Raw HTML extraction failed for {context.request.url}; falling back to Playwright: {e}"
                     )
@@ -300,8 +304,12 @@ class BaseExtractor(abc.ABC):
                 await asyncio.sleep(random.uniform(self.request_delay_min_seconds, self.request_delay_max_seconds))
                 await self._simulate_human_behavior(context.page)
                 await self.process_page(context)
-                if link_id and http_status is not None and self._batch_errors.get(link_id) is preceding_error:
-                    self.note_failure(link_id, 'browser', http_status=http_status)
+                if link_id and self._batch_errors.get(link_id) is preceding_error:
+                    # The browser may load a page for which this domain has no detail reader.
+                    # Only unresolved claims consume this evidence at the end of the batch.
+                    title = await context.page.title()
+                    kind = 'ACCESS_CHALLENGE' if access_challenge(f'<title>{title}</title>') else 'NO_HANDLER'
+                    self.note_failure(link_id, 'browser', http_status=http_status, kind=kind)
             except Exception as e:
                 logger.error(f"Error in request_handler for {context.request.url}: {e}")
                 if link_id:
@@ -315,7 +323,8 @@ class BaseExtractor(abc.ABC):
             logger.error(f"Failed to fetch {context.request.url}: {type(error).__name__} - {error}")
             link_id = context.request.user_data.get('link_id')
             if link_id:
-                self.note_failure(link_id, 'browser', exception=error)
+                response = getattr(context, 'response', None)
+                self.note_failure(link_id, 'browser', exception=error, http_status=getattr(response, 'status', None))
                 await self.save_job_detail(link_id, {}, is_success=False)
 
         return crawler
@@ -342,6 +351,8 @@ class BaseExtractor(abc.ABC):
         return link.url
 
     def note_failure(self, link_id: int, stage: str, **evidence) -> None:
+        if stage in ('browser', 'http', 'parse'):
+            evidence.setdefault('route', self.browser_route if stage == 'browser' else self.http_route)
         self._batch_errors[link_id] = make_crawl_error(stage, **evidence)
 
     def note_response_failure(self, link_id: int, response) -> None:
@@ -515,7 +526,7 @@ class BaseExtractor(abc.ABC):
 
         logger.info(f"Fetched {len(links)} links for extraction.")
 
-        remaining_links, fast_success_count = await self.run_fast_path(links)
+        remaining_links, fast_processed_count = await self.run_fast_path(links)
         if self._rate_limit_hit:
             await self.fail_unfinished_batch_links()
             return len(links) - self._rate_limit_released
@@ -525,9 +536,9 @@ class BaseExtractor(abc.ABC):
             return len(links)
 
         if not remaining_links:
-            logger.info(f"[{self.domain}] All {len(links)} links processed via Fast Path ({fast_success_count} succeeded).")
+            logger.info(f"[{self.domain}] All {len(links)} links processed via Fast Path ({fast_processed_count} handled).")
             await self.fail_unfinished_batch_links()
-            return fast_success_count
+            return fast_processed_count
 
         # --- GIAI ĐOẠN 2: PLAYWRIGHT BROWSER FALLBACK ---
         batch_timestamp_ms = int(timezone.now().timestamp() * 1000)

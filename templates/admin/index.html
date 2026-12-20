@@ -262,7 +262,7 @@
           </div>
           <div>
             <h2 class="dd-panel-title" style="color: #FFFFFF; font-size: 18px;">Trung Tâm Báo Cáo Lỗi & Phân Tích Bug (Crawl Incident Center)</h2>
-            <div class="dd-panel-subtitle">Tự động gom cụm các sự cố bóc tách, giám sát trạng thái HTTP và phân tích nguyên nhân gốc rễ với AI</div>
+            <div class="dd-panel-subtitle" id="harvest-incidents" aria-live="polite">Đang tải kết quả thu thập link</div>
           </div>
         </div>
 
@@ -939,6 +939,9 @@
         if (!res.success) throw new Error('Không tải được cụm lỗi');
 
         var data = res.data;
+        document.getElementById('harvest-incidents').textContent = data.harvest_errors?.length
+          ? 'Lỗi thu thập ở lượt gần nhất · ' + data.harvest_errors.join(' | ')
+          : 'Số link lỗi bên dưới chỉ tính các link đang ở trạng thái FAILED.';
         updateFailureCounts(data.total_failed, data.requeueable_failed_links);
         document.getElementById('incident-sample').textContent =
           'Bộ lọc áp dụng cho ' + data.recent_incidents.length + ' / ' + data.total_failed + ' link lỗi gần nhất';
@@ -1007,7 +1010,7 @@
       .catch(function(err) {
         if (version !== errorVersion) return;
         document.getElementById('clusters-count-label').textContent = 'Không tải được dữ liệu';
-        for (const id of ['stat-total-failed','stat-error-rate','stat-top-domain','stat-top-domain-cnt',
+        for (const id of ['harvest-incidents','stat-total-failed','stat-error-rate','stat-top-domain','stat-top-domain-cnt',
                           'stat-critical-clusters','stat-critical-desc','stat-retryable-cnt','clusters-grid','incident-tbody']) {
           document.getElementById(id).textContent = '—';
         }

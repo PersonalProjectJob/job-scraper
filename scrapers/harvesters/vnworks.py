@@ -114,6 +114,7 @@ class VNWorksHarvester(BaseHarvester):
         no_results_sel = self.selectors.get('no_results', '')
 
         if not item_sel or not link_sel:
+            self.note_failure('CONFIG_ERROR', stage='parse')
             logger.error(f"Thiếu cấu hình selector job_list_item hoặc job_link cho {self.domain}.")
             return
 
@@ -125,6 +126,7 @@ class VNWorksHarvester(BaseHarvester):
         # or until the list stops growing, then extract links.
         item_count = await self._scroll_until_jobs_stable(page, item_sel)
         if item_count == 0:
+            self.note_failure('LIST_NOT_FOUND', status=getattr(context.response, 'status', None))
             return
 
         # Trích xuất URL

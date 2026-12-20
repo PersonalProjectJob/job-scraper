@@ -4,6 +4,10 @@ services:
     command: >
       sh -c "python manage.py collectstatic --noinput && python -m gunicorn core.wsgi:application --bind 0.0.0.0:8000 --workers $${GUNICORN_WORKERS:-2} --timeout $${GUNICORN_TIMEOUT:-120}"
   harvester:
+    init: true
     profiles: [workers]
   extractor:
+    init: true
+    environment:
+      EXTRACT_CLAIM_TRACKING: "1"
     profiles: [workers]

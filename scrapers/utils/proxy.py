@@ -58,6 +58,8 @@ def _is_supported_proxy_url(url: str) -> bool:
 def _fetch_proxy_urls_from_db(domain: str | None) -> list[str]:
     from app_dashboard.models import ProxyConfig, TargetDomain
 
+    if not _env_bool('CRAWLEE_PROXY_ENABLED', True):
+        return []
     close_old_connections()
     try:
         if domain:

@@ -72,6 +72,7 @@ class TopDevExtractor(BaseExtractor):
         proxy_url = await self.get_domain_proxy_url()
         # Thử với proxy trước, nếu SSL hoặc connection lỗi thì thử direct
         for p in ([proxy_url, None] if proxy_url else [None]):
+            self.http_route = 'proxy' if p else 'direct'
             request_kwargs = {
                 'impersonate': 'chrome120',
                 'timeout': 15,

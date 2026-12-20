@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 import random
+from collections import Counter
 from datetime import timedelta
 from typing import Any, List
 
@@ -17,6 +18,7 @@ from django.utils import timezone
 
 # Classes in scrapers/ are called through run_worker.py after django.setup().
 from app_dashboard.models import JobLink, Keyword, TargetDomain
+from scrapers.utils.crawl_errors import access_challenge, make_crawl_error, present_crawl_error
 from scrapers.utils.browser_pool import build_browser_pool, get_browser_backend
 from scrapers.utils.proxy import load_proxy_configuration, mask_proxy_url
 
@@ -53,14 +55,26 @@ class BaseHarvester(abc.ABC):
         self.crawlee_configuration = Configuration(storage_dir=self.crawlee_storage_dir)
         self.crawlee_event_manager = LocalEventManager().from_config(config=self.crawlee_configuration)
         self.request_handler_timeout_seconds = self._get_request_handler_timeout_seconds()
-        self.max_request_retries = self._get_max_request_retries()
+        self.max_request_retries = 0 if max_requests_per_crawl == 1 else self._get_max_request_retries()
         logger.info(
             'Harvester crawler config domain=%s request_handler_timeout=%ss max_request_retries=%s',
             self.domain,
             self.request_handler_timeout_seconds,
             self.max_request_retries,
         )
+        self.failures = Counter()
+        self.saved_links = 0
+        self.saved_by_keyword = Counter()
+        self.pages_received = 0
         self.crawler = self._setup_crawler()
+
+    def note_failure(self, kind=None, *, error=None, status=None, stage='browser'):
+        # Keep a bounded summary. Never put raw request URLs or exceptions into the admin feed.
+        evidence = make_crawl_error(
+            stage, kind=kind, exception=error, http_status=status,
+            route=('proxy' if self.proxy_configuration else 'direct') if stage == 'browser' else None,
+        )
+        self.failures[present_crawl_error(evidence)['reason']] += 1
 
     def _load_domain_config_safely(self):
         try:
@@ -114,6 +128,8 @@ class BaseHarvester(abc.ABC):
     def _setup_crawler(self) -> PlaywrightCrawler:
         browser_new_context_options = self._get_browser_new_context_options()
         session_crawler_options = self._get_single_session_crawler_options()
+        if self.max_requests_per_crawl == 1:
+            session_crawler_options['max_session_rotations'] = 0
         browser_pool = build_browser_pool(
             headless=True,
             browser_new_context_options=browser_new_context_options,
@@ -172,6 +188,14 @@ class BaseHarvester(abc.ABC):
             except Exception:
                 logger.warning(f"Timeout waiting for page load at {context.request.url}; continuing.")
 
+            status = getattr(getattr(context, 'response', None), 'status', None)
+            if status and status >= 400:
+                self.note_failure(status=status)
+                return
+            if access_challenge(f'<title>{await context.page.title()}</title>'):
+                self.note_failure('ACCESS_CHALLENGE', status=status)
+                return
+            self.pages_received += 1
             await asyncio.sleep(random.uniform(self.request_delay_min_seconds, self.request_delay_max_seconds))
             try:
                 await self._simulate_human_behavior(context.page)
@@ -198,6 +222,8 @@ class BaseHarvester(abc.ABC):
 
         @crawler.failed_request_handler
         async def failed_request_handler(context: PlaywrightCrawlingContext, error: Exception) -> None:
+            response = getattr(context, 'response', None)
+            self.note_failure(error=error, status=getattr(response, 'status', None))
             logger.error(
                 'Harvester request failed permanently after retries: %s at %s: %s',
                 type(error).__name__,
@@ -262,7 +288,8 @@ class BaseHarvester(abc.ABC):
         pass
 
     def should_enqueue_next_page(self, request) -> bool:
-        return not self.is_job_limit_reached(request)
+        page = int(request.user_data.get('page_number', 1) or 1)
+        return page < self.max_pages_per_keyword and not self.is_job_limit_reached(request)
 
     def saved_count_from_request(self, request) -> int:
         try:
@@ -328,12 +355,19 @@ class BaseHarvester(abc.ABC):
     @sync_to_async
     def filter_existing_links(self, urls: List[str]) -> List[str]:
         """Return URLs that are not already present in JobLink."""
+        if not urls:
+            self.note_failure('LIST_NOT_FOUND')
+            return []
         existing_urls = set(JobLink.objects.filter(url__in=urls).values_list('url', flat=True))
         return [url for url in urls if url not in existing_urls]
 
     @sync_to_async
     def save_job_link(self, url: str, keyword: Keyword) -> bool:
         """Persist a job URL as PENDING, protected by the unique URL constraint."""
+        # sync_to_async is thread-sensitive. The check, insert and increment run in order
+        # across all pages and locations for this keyword, including concurrent callbacks.
+        if self.saved_by_keyword[keyword.pk] >= self.max_jobs_per_keyword:
+            return False
         try:
             obj, created = JobLink.objects.get_or_create(
                 url=url,
@@ -344,11 +378,14 @@ class BaseHarvester(abc.ABC):
                 },
             )
             if created:
+                self.saved_links += 1
+                self.saved_by_keyword[keyword.pk] += 1
                 logger.info(f"Saved new job link: {url}")
             else:
                 logger.debug(f"Job link already exists: {url}")
             return created
         except Exception as e:
+            self.note_failure('SAVE_ERROR', stage='database')
             logger.error(f"Error saving job link {url}: {e}")
             return False
 
@@ -356,6 +393,8 @@ class BaseHarvester(abc.ABC):
         """Save all new job URLs discovered on the current page."""
         saved_count = 0
         for url in urls:
+            if self.saved_by_keyword[keyword.pk] >= self.max_jobs_per_keyword:
+                break
             if await self.save_job_link(url, keyword):
                 saved_count += 1
         return saved_count

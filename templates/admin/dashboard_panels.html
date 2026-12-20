@@ -334,7 +334,7 @@
           </div>
         </div>
           <div class="dd-panel-subtitle" style="margin:8px 0">
-            {{ domain.c_text }} · {{ domain.runs_today }}/{{ domain.extract_runs_per_day }} lượt bóc tách hôm nay<br>
+            {{ domain.c_text }} · {{ domain.quota_used }}/{{ domain.extract_runs_per_day }} lượt tính hạn mức hôm nay<br>
             {{ domain.success_links }} thành công · {{ domain.failed_links }} lỗi · {{ domain.expired_links }} hết hạn<br>
             {% for event in domain.proxy_events %}{{ event }}<br>{% empty %}Chưa có log nạp proxy gần đây{% endfor %}
           </div>

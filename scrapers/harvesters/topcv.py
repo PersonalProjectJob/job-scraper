@@ -45,6 +45,7 @@ class TopCVHarvester(BaseHarvester):
         no_results_sel = self.selectors.get('no_results', '')
 
         if not item_sel or not link_sel:
+            self.note_failure('CONFIG_ERROR', stage='parse')
             logger.error(f"Thiếu cấu hình selector job_list_item hoặc job_link cho {self.domain}.")
             return
         # print(f"next_sel: {next_sel}")
@@ -58,6 +59,7 @@ class TopCVHarvester(BaseHarvester):
             await page.wait_for_selector(item_sel, timeout=5000)
         except Exception:
             logger.warning(f"Không tìm thấy job items nào tại {request.url}")
+            self.note_failure('LIST_NOT_FOUND', status=getattr(context.response, 'status', None))
             return
 
         # Trích xuất URL

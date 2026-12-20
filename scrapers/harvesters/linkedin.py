@@ -146,6 +146,6 @@ class LinkedInHarvester(BaseHarvester):
             )
 
         if requests:
-            await self.crawler.run(requests)
+            await self.crawler.run(requests[:self.max_requests_per_crawl])
         logger.info(f"[LinkedIn] Hoàn thành Harvest cho từ khóa: {keyword_name}")
 

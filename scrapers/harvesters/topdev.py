@@ -46,6 +46,7 @@ class TopDevHarvester(BaseHarvester):
         no_results_sel = self.selectors.get('no_results', '')
 
         if not item_sel or not link_sel:
+            self.note_failure('CONFIG_ERROR', stage='parse')
             logger.error("Missing TopDev harvester selectors: job_list_item or job_link.")
             return
 
@@ -57,6 +58,7 @@ class TopDevHarvester(BaseHarvester):
             await page.wait_for_selector(item_sel, timeout=10000)
         except Exception:
             logger.warning(f"No TopDev job items found at {request.url}")
+            self.note_failure('LIST_NOT_FOUND', status=getattr(context.response, 'status', None))
             return
 
         job_links = await page.locator(f"{item_sel} {link_sel}").evaluate_all(

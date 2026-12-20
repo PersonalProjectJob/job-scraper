@@ -72,18 +72,16 @@ async def extract_with_deadline(extractor, batch_size: int, timeout_seconds: int
 
 def recover_interrupted_extract_batch(claim_file: Path) -> None:
     from django.db import transaction
-    from django.utils import timezone
-
-    from app_dashboard.models import DomainRunLog
     from scrapers.extractors.base import fail_owned_batch_links
+    from scrapers.utils.crawl_errors import make_crawl_error
+    from scrapers.utils.run_log import finish_extract_claims
 
     claim = json.loads(claim_file.read_text(encoding='utf-8'))
+    claimed_at = datetime.fromisoformat(claim['claimed_at'])
     with transaction.atomic():
-        count = fail_owned_batch_links(datetime.fromisoformat(claim['claimed_at']), claim['attempts'])
-        DomainRunLog.objects.filter(id=int(claim_file.stem), status='STARTED').update(
-            status='FAILED', finished_at=timezone.now(),
-            error_message='Extractor process stopped before the batch completed.',
-        )
+        count = fail_owned_batch_links(claimed_at, claim['attempts'])
+        finish_extract_claims(int(claim_file.stem), claimed_at, claim['attempts'],
+                              fatal=make_crawl_error('batch', kind='BATCH_INTERRUPTED'))
     claim_file.unlink()
     print(f"Recovered {count} unfinished links from interrupted extract run {claim_file.stem}.")
 
@@ -92,7 +90,7 @@ def build_harvest_storage_dir(base_storage_dir: str | None, run_info) -> str:
     base_dir = base_storage_dir or os.getenv('CRAWLEE_STORAGE_DIR') or os.path.join('.', 'storage', 'harvest')
     domain = str(run_info.domain).replace('/', '_').replace('\\', '_')
     run_date = str(run_info.run_date).replace('/', '-').replace('\\', '-')
-    run_name = f"run-{int(run_info.run_number)}"
+    run_name = f"run-{int(run_info.run_number)}-{int(run_info.log_id)}"
     return os.path.join(base_dir, domain, run_date, run_name)
 
 
@@ -145,11 +143,24 @@ def main():
     parser.add_argument('--once', dest='daemon', action='store_false', help="Chạy đúng một chu kỳ rồi thoát")
     parser.add_argument('--force', action='store_true', default=False, help="Bỏ qua giới hạn daily_runs khi kích hoạt thủ công")
     parser.add_argument('--storage-dir', help="Thư mục gốc lưu Crawlee storage theo ngày")
+    parser.add_argument('--sample-first', action='store_true',
+                        help='Limit the first harvest cycle to one keyword, one page and three new URLs per site.')
     args = parser.parse_args()
+    if args.sample_first and args.mode != 'harvest':
+        parser.error('--sample-first only applies to harvest')
 
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings')
     import django
     django.setup()
+
+    # Recover durable claims before the generic stale-link watchdog releases them.
+    # With Docker init enabled the main worker process no longer runs as PID 1.
+    batch_claim_dir = None
+    if args.mode == 'extract' and args.daemon and (os.getpid() == 1 or os.getenv('EXTRACT_CLAIM_TRACKING') == '1'):
+        batch_claim_dir = Path('/tmp/job-scraper-extractor-claims')
+        batch_claim_dir.mkdir(exist_ok=True)
+        for claim_file in batch_claim_dir.glob('*.json'):
+            recover_interrupted_extract_batch(claim_file)
 
     # AUTO-RECOVERY WATCHDOG AT WORKER STARTUP
     try:
@@ -194,8 +205,10 @@ def main():
             from app_dashboard.models import TargetDomain, Keyword
             from asgiref.sync import sync_to_async
             from scrapers.harvesters.base import BaseHarvester
-            from scrapers.utils.run_log import begin_domain_run, finish_domain_run, get_domain_run_usage
+            from scrapers.utils.run_log import begin_domain_run, finish_harvest_run, get_domain_run_usage
+            from scrapers.utils.crawl_errors import make_crawl_error
 
+            sample = args.sample_first
             harvest_storage_base_dir = args.storage_dir or os.getenv('CRAWLEE_STORAGE_DIR') or os.path.join('.', 'storage', 'harvest')
 
             while True:
@@ -210,7 +223,13 @@ def main():
                 if args.domain:
                     domains = [d for d in domains if d.name == args.domain]
 
+                if sample:
+                    keywords = keywords[:1]
+
                 for domain in domains:
+                    if not domain.max_pages_per_keyword or not domain.max_jobs_per_keyword:
+                        print(f"Skip Harvester domain={domain.name}: zero page or job limit.")
+                        continue
                     print(f"Scanning domain: {domain.name} (harvest_runs_per_day={domain.harvest_runs_per_day})")
                     module_path = f"scrapers.harvesters.{domain.name}"
                     harvester_class = get_class_dynamically(module_path, BaseHarvester)
@@ -231,40 +250,35 @@ def main():
                             f"daily_runs={run_info.run_number}/{run_info.configured_runs} "
                             f"run_date={run_info.run_date} started_at={run_info.started_at}."
                         )
+                        harvester = None
                         try:
                             cleanup_daily_storage(harvest_storage_base_dir, run_info.run_date)
                             harvest_storage_dir = build_harvest_storage_dir(harvest_storage_base_dir, run_info)
                             os.environ['CRAWLEE_STORAGE_DIR'] = harvest_storage_dir
                             print(f"Using Harvester Crawlee storage: {harvest_storage_dir}")
                             
-                            from app_dashboard.models import JobLink
-                            initial_links_count = await sync_to_async(JobLink.objects.filter(domain=domain.name).count)()
-                            
-                            harvester = harvester_class(domain_config=domain)
+                            if sample:
+                                # Do not persist the reduced limits in TargetDomain.
+                                domain.max_pages_per_keyword = min(1, domain.max_pages_per_keyword)
+                                domain.max_jobs_per_keyword = min(3, domain.max_jobs_per_keyword)
+                                harvester = harvester_class(domain_config=domain, max_requests_per_crawl=1)
+                            else:
+                                harvester = harvester_class(domain_config=domain)
                             for kw in keywords:
                                 await harvester.harvest(kw.name)
-                                
-                            final_links_count = await sync_to_async(JobLink.objects.filter(domain=domain.name).count)()
-                            new_links_count = max(0, final_links_count - initial_links_count)
                         except Exception as exc:
-                            await sync_to_async(finish_domain_run)(
-                                run_info.log_id,
-                                'FAILED',
-                                error_message=str(exc),
+                            await sync_to_async(finish_harvest_run)(
+                                run_info.log_id, harvester, make_crawl_error('batch', exception=exc),
                             )
-                            print(f"Harvester domain={domain.name} failed: {exc}")
-                            if not args.force:
-                                # Do not waste daily quota on failed runs
-                                await sync_to_async(DomainRunLog.objects.filter(id=run_info.log_id).delete)()
+                            print(f"Harvester domain={domain.name} failed: {type(exc).__name__}")
                         else:
-                            await sync_to_async(finish_domain_run)(run_info.log_id, 'SUCCESS', items_count=new_links_count)
-                            print(f"Harvester domain={domain.name} finished: found {new_links_count} new links.")
-                            if new_links_count == 0 and not args.force:
-                                # Do not waste daily quota if 0 new links discovered
-                                await sync_to_async(DomainRunLog.objects.filter(id=run_info.log_id).delete)()
+                            await sync_to_async(finish_harvest_run)(run_info.log_id, harvester)
+                            print(f"Harvester domain={domain.name} finished: found {harvester.saved_links} new links. "
+                                  f"Errors: {sum(harvester.failures.values())}.")
                     else:
                         print(f"Chưa hỗ trợ Harvester cho domain: {domain.name}")
                         
+                sample = False
                 print("Hoàn thành vòng quét Harvester.")
                 if not args.daemon:
                     break
@@ -281,22 +295,16 @@ def main():
         
     elif args.mode == 'extract':
         async def run_extractor():
-            from app_dashboard.models import TargetDomain, DomainRunLog
+            from app_dashboard.models import TargetDomain
             from asgiref.sync import sync_to_async
             from scrapers.extractors.base import BaseExtractor
             from scrapers.utils.crawl_errors import make_crawl_error
             from scrapers.utils.extract_rate_limit import RATE_LIMIT_DOMAINS, eligible_extract_links
-            from scrapers.utils.run_log import begin_domain_run, finish_domain_run, get_domain_run_usage
+            from scrapers.utils.run_log import (
+                begin_domain_run, finish_extract_claims, finish_extract_run, get_domain_run_usage,
+            )
 
             extract_storage_base_dir = args.storage_dir or os.getenv('CRAWLEE_STORAGE_DIR') or os.path.join('.', 'storage', 'extract')
-            batch_claim_dir = None
-            if args.daemon and os.getpid() == 1:
-                # The container writable layer survives Docker restarts and is private to this worker.
-                batch_claim_dir = Path('/tmp/job-scraper-extractor-claims')
-                batch_claim_dir.mkdir(exist_ok=True)
-                for claim_file in batch_claim_dir.glob('*.json'):
-                    await sync_to_async(recover_interrupted_extract_batch)(claim_file)
-            
             running_tasks = {} # domain_name -> asyncio.Task
             dispatched_once = set()
             max_parallel_domains = max(1, env_int('EXTRACT_MAX_PARALLEL_DOMAINS', 3))
@@ -305,40 +313,25 @@ def main():
 
             async def finish_extractor_batch(extractor, batch_size, run_info):
                 try:
-                    items_count = await extract_with_deadline(extractor, batch_size, batch_timeout)
+                    await extract_with_deadline(extractor, batch_size, batch_timeout)
                     await extractor.finish_rate_limit_wait()
                 except asyncio.CancelledError:
-                    await extractor.fail_unfinished_batch_links(make_crawl_error('batch', kind='BATCH_INTERRUPTED'))
+                    failure = make_crawl_error('batch', kind='BATCH_INTERRUPTED')
+                    await extractor.fail_unfinished_batch_links(failure)
                     await extractor.finish_rate_limit_wait()
-                    await sync_to_async(finish_domain_run)(
-                        run_info.log_id,
-                        'FAILED',
-                        error_message='Extractor task cancelled.',
-                    )
+                    await sync_to_async(finish_extract_run)(run_info.log_id, extractor, failure)
                     if extractor.batch_claim_file:
                         extractor.batch_claim_file.unlink(missing_ok=True)
                     raise
                 except Exception as exc:
                     kind = 'BATCH_TIMEOUT' if isinstance(exc, TimeoutError) else 'EXTRACTION_ERROR'
-                    await extractor.fail_unfinished_batch_links(make_crawl_error('batch', kind=kind))
+                    failure = make_crawl_error('batch', kind=kind)
+                    await extractor.fail_unfinished_batch_links(failure)
                     await extractor.finish_rate_limit_wait()
-                    await sync_to_async(finish_domain_run)(
-                        run_info.log_id,
-                        'FAILED',
-                        error_message=str(exc),
-                    )
-                    print(f"Extractor domain={run_info.domain} failed: {exc}")
+                    await sync_to_async(finish_extract_run)(run_info.log_id, extractor, failure)
+                    print(f"Extractor domain={run_info.domain} failed: {type(exc).__name__}")
                 else:
-                    if (not items_count or items_count == 0) and not args.force:
-                        # NẾU 0 ITEMS ĐƯỢC BÓC TÁCH: XÓA RUN LOG RỖNG ĐỂ KHÔNG TIÊU HAO HẠN NGẠCH NGÀY
-                        await sync_to_async(DomainRunLog.objects.filter(id=run_info.log_id).delete)()
-                        print(f"Cleaned up empty extract run for {run_info.domain} (items_count=0) to preserve daily quota.")
-                    else:
-                        await sync_to_async(finish_domain_run)(
-                            run_info.log_id,
-                            'SUCCESS',
-                            items_count=items_count or 0,
-                        )
+                    await sync_to_async(finish_extract_run)(run_info.log_id, extractor)
 
                 if extractor.batch_claim_file:
                     extractor.batch_claim_file.unlink(missing_ok=True)
@@ -407,8 +400,16 @@ def main():
                                 f"daily_runs={run_info.run_number}/{run_info.configured_runs} "
                                 f"run_date={run_info.run_date} started_at={run_info.started_at}."
                             )
-                            cleanup_daily_storage(extract_storage_base_dir, run_info.run_date)
-                            extractor = extractor_class(domain_config=domain)
+                            try:
+                                cleanup_daily_storage(extract_storage_base_dir, run_info.run_date)
+                                extractor = extractor_class(domain_config=domain)
+                            except Exception as exc:
+                                failure = make_crawl_error('batch', exception=exc)
+                                await sync_to_async(finish_extract_claims)(run_info.log_id, None, [], fatal=failure)
+                                print(f"Extractor setup failed domain={domain.name}: {type(exc).__name__}")
+                                if not args.daemon:
+                                    dispatched_once.add(domain.name)
+                                continue
                             if batch_claim_dir:
                                 extractor.batch_claim_file = batch_claim_dir / f'{run_info.log_id}.json'
                             batch_size = max(1, int(getattr(domain, 'extract_batch_size', 3) or 3))

@@ -17,6 +17,7 @@ from django.utils.dateparse import parse_datetime
 
 from scrapers.utils.ai_helper import DEEPSEEK_MODEL, is_deepseek_configured
 from scrapers.utils.extract_rate_limit import managed_rate_limit_error
+from scrapers.utils.run_log import counts_toward_quota
 from .models import DomainRunLog, ExtractRateLimit, JobDetail, JobLink, JobLinkError, Keyword, ProxyConfig, TargetDomain
 
 logger = logging.getLogger(__name__)
@@ -167,8 +168,9 @@ def database_context(now, services):
     waits = dict(ExtractRateLimit.objects.filter(retry_at__gt=now).values_list('domain_id', 'retry_at'))
     retries = dict(JobLinkError.objects.filter(job_link__status='FAILED', retry_at__isnull=False)
                    .values('job_link__domain').order_by().annotate(n=Count('pk')).values_list('job_link__domain', 'n'))
-    runs = dict(DomainRunLog.objects.filter(run_date=today, mode='EXTRACT').values('domain')
-                .order_by().annotate(n=Count('pk')).values_list('domain', 'n'))
+    daily_runs = (DomainRunLog.objects.filter(run_date=today, mode='EXTRACT').values('domain')
+                  .order_by().annotate(n=Count('pk'), used=Count('pk', filter=counts_toward_quota())))
+    runs = {row['domain']: (row['n'], row['used']) for row in daily_runs}
     active_proxies = list(ProxyConfig.objects.filter(is_active=True)
                           .order_by('priority', 'pk').values('domain_id', 'name'))
     proxy_counts = Counter(p['domain_id'] for p in active_proxies)
@@ -183,8 +185,10 @@ def database_context(now, services):
         size = sum(counts.values())
         display, badge, accent = DOMAIN_STYLE.get(d.name.lower(), (d.name, 'slate', '#94A3B8'))
         scheduled = sum(retries.get(name, 0) for name in aliases)
-        run_count = runs.get(d.name, 0)
-        state, label = domain_status(d, counts, waits.get(d.id), scheduled, run_count)
+        run_count, used = runs.get(d.name, (0, 0))
+        state, label = domain_status(d, counts, waits.get(d.id), scheduled, used)
+        if used != run_count:
+            label += f' · Đã chạy {run_count} lượt kể cả lô rỗng'
         rate = percentage(counts['SUCCESS'], size)
         domains.append({
             'id': d.id, 'name': d.name, 'display_name': display, 'badge_color': badge, 'accent': accent,
@@ -193,7 +197,7 @@ def database_context(now, services):
             'proxy_count': (proxy_counts[d.pk] or proxy_counts[None]) if d.is_proxy_enabled else 0,
             'proxy_events': [s['events'][d.name] for s in services if d.name in s['events']],
             'harvest_runs_per_day': d.harvest_runs_per_day, 'extract_runs_per_day': d.extract_runs_per_day,
-            'runs_today': run_count, 'jobs_count': sum(matched.get(name, 0) for name in aliases),
+            'runs_today': run_count, 'quota_used': used, 'jobs_count': sum(matched.get(name, 0) for name in aliases),
             'pass_rate': rate, 'pass_label': f'{rate}%' if rate is not None else '—',
             'links_count': size, 'success_links': counts['SUCCESS'], 'expired_links': counts['EXPIRED'],
             'pending_links': counts['PENDING'], 'failed_links': counts['FAILED'],

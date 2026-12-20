@@ -158,19 +158,21 @@ class TopCVExtractor(BaseExtractor):
         logger.info(f"Fetched {len(links)} links for TopCV extraction.")
 
         # Use the browser directly for the single recovery probe.
-        remaining_links, fast_success_count = (links, 0) if self._rate_limit_probe else await self.run_fast_path(links)
+        remaining_links, fast_processed_count = (links, 0) if self._rate_limit_probe else await self.run_fast_path(links)
         if self._rate_limit_hit:
             await self.fail_unfinished_batch_links()
             return len(links) - self._rate_limit_released
 
         if not remaining_links:
-            logger.info(f"[topcv] All {len(links)} links processed via Fast Path ({fast_success_count} succeeded).")
+            logger.info(f"[topcv] All {len(links)} links processed via Fast Path ({fast_processed_count} handled).")
             await self.fail_unfinished_batch_links()
-            return fast_success_count
+            return fast_processed_count
 
         # --- Phase 2: CloakBrowser Stealth Fallback ---
         logger.info(f"[topcv] Processing {len(remaining_links)} links via CloakBrowser stealth engine...")
         import cloakbrowser
+        # This fallback starts its own browser without the Crawlee proxy.
+        self.browser_route = 'direct'
 
         try:
             browser = await cloakbrowser.launch_async(headless=True)
@@ -217,14 +219,14 @@ class TopCVExtractor(BaseExtractor):
                         await self.save_job_detail(link.id, data, is_success=True)
                         logger.info(f"[TopCV CloakBrowser] Extracted: {data['title']}")
                     else:
-                        self.note_failure(link.id, 'parse', http_status=http_status, kind='PARSER_FAIL')
+                        self.note_failure(link.id, 'parse', http_status=http_status, kind='PARSER_FAIL', route=self.browser_route)
                         await self.save_job_detail(link.id, {}, is_success=False)
                         logger.warning(f"[TopCV CloakBrowser] Failed to extract #{link.id} (Title: '{final_title[:40]}')")
                 except Exception as link_err:
                     if self._rate_limit_hit:
                         raise
                     self.note_failure(
-                        link.id, stage, http_status=http_status, exception=link_err,
+                        link.id, stage, http_status=http_status, exception=link_err, route=self.browser_route,
                         kind='PARSER_FAIL' if stage == 'parse' else None,
                     )
                     logger.error(f"[TopCV CloakBrowser] Error on link #{link.id}: {link_err}")
